@@ -1,6 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -144,11 +144,12 @@ public sealed class CompareResultsTests : IDisposable
 
         // Scroll together: scrolling this tab's grid moves the compared one to the same row.
         Assert.True(ResultGridView.CanScrollTo);
-        var bar = own.GetVisualDescendants().OfType<ScrollBar>().First(b => b.Name == "PART_VerticalScrollbar");
-        bar.Value = 600;
+        // With the wheel, as a value set on the scroll bar does not reach the grid: its next layout puts the bar back to 0.
+        window.MouseWheel(own.TranslatePoint(new Point(own.Bounds.Width / 2, own.Bounds.Height / 2), window)!.Value, new Vector(0, -10));
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
-        Assert.Equal(600, compared.ScrollOffset.Vertical, 0);
+        Assert.True(own.ScrollOffset.Vertical > 100, $"scrolled to {own.ScrollOffset}");
+        Assert.Equal(own.ScrollOffset.Vertical, compared.ScrollOffset.Vertical, 0);
 
         orders.CompareBelow = true;
         Dispatcher.UIThread.RunJobs();

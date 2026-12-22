@@ -13,7 +13,7 @@ internal static class PostgresQueries
     public const string ServerVersion = "SELECT version();";
 
     public const string Databases =
-        "SELECT datname FROM pg_database WHERE NOT datistemplate AND datallowconn ORDER BY datname;";
+        "SELECT datname FROM pg_database WHERE NOT datistemplate AND datallowconn AND has_database_privilege(datname, 'CONNECT') ORDER BY datname;";
 
     public static readonly string Objects = $"""
         SELECT n.nspname AS "Schema",

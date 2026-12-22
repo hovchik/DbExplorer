@@ -1,4 +1,5 @@
 using DbExplorer.Application.Connections;
+using DbExplorer.Application.Export;
 using DbExplorer.Core.Connections;
 using DbExplorer.Providers.Postgres;
 
@@ -28,7 +29,30 @@ public class ReadOnlyConnectionTests
     [InlineData("SELECT * FROM OPENQUERY(srv, 'DELETE FROM t')", true)]
     [InlineData("SELECT * FROM OPENROWSET('MSOLEDBSQL', 'srv', 'DELETE FROM t')", true)]
     public void Writes_are_recognized_outside_comments_and_strings(string sql, bool writes) =>
-        Assert.Equal(writes, ReadOnlyGuard.MayWrite(sql));
+        Assert.All(Enum.GetValues<SqlDialect>(), d => Assert.Equal(writes, ReadOnlyGuard.MayWrite(sql, d)));
+
+    [Theory]
+    // PostgreSQL array subscripts nest; the lexer reads [ … ] as a quoted name.
+    [InlineData("SELECT a[b[1]] FROM t; DELETE FROM t WHERE x[1] = 1", SqlDialect.Postgres, true)]
+    [InlineData("SELECT a[b[1]], ']' ; DELETE FROM t; --'", SqlDialect.Postgres, true)]
+    [InlineData("SELECT a[b[1]] FROM t", SqlDialect.Postgres, false)]
+    [InlineData("SELECT a[1] FROM t WHERE note = 'x; delete'", SqlDialect.Postgres, false)]
+    [InlineData("SELECT [a;b [update]]] FROM t", SqlDialect.SqlServer, false)]
+    // MySQL: a backslash escapes a quote.
+    [InlineData("SELECT \"it\\\"s\"; DELETE FROM t WHERE x = \"b\"", SqlDialect.MySql, true)]
+    [InlineData("SELECT 'a\\''; DELETE FROM t WHERE x = 'b'", SqlDialect.MySql, true)]
+    [InlineData("SELECT 'a\\', '; DELETE FROM t; -- '", SqlDialect.MySql, true)]
+    [InlineData("SELECT 'it\\'s'", SqlDialect.MySql, false)]
+    [InlineData("SELECT 'a\\\\', 'x; delete'", SqlDialect.MySql, false)]
+    [InlineData("SELECT 'C:\\', 'x; delete'", SqlDialect.SqlServer, false)]
+    // MySQL: -- starts a comment only before a space, and # starts one without.
+    [InlineData("SELECT 5--2; DELETE FROM t", SqlDialect.MySql, true)]
+    [InlineData("SELECT 5 -- 2; DELETE FROM t", SqlDialect.MySql, false)]
+    [InlineData("SELECT 5\n--\n, 'x; delete'", SqlDialect.MySql, false)]
+    [InlineData("SELECT 1 #it's\n; DELETE FROM t; -- '", SqlDialect.MySql, true)]
+    [InlineData("SELECT 1 --DELETE FROM t;", SqlDialect.Postgres, false)]
+    public void Text_the_engine_reads_differently_from_the_lexer_cannot_hide_a_statement(string sql, SqlDialect dialect, bool writes) =>
+        Assert.Equal(writes, ReadOnlyGuard.MayWrite(sql, dialect));
 
     [Theory]
     // SQL Server runs a bare procedure name as the first statement of a batch.
@@ -54,7 +78,7 @@ public class ReadOnlyConnectionTests
     [InlineData("SET @a = 1, GLOBAL max_connections = 10")]
     [InlineData("LOAD DATA INFILE 'x' INTO TABLE t")]
     public void Procedure_calls_and_admin_statements_count_as_writes(string sql) =>
-        Assert.True(ReadOnlyGuard.MayWrite(sql));
+        Assert.All(Enum.GetValues<SqlDialect>(), d => Assert.True(ReadOnlyGuard.MayWrite(sql, d)));
 
     [Theory]
     [InlineData("SET NOCOUNT ON; SELECT * FROM t")]
@@ -68,7 +92,7 @@ public class ReadOnlyConnectionTests
     [InlineData("(SELECT 1) UNION (SELECT 2)")]
     [InlineData("USE shop; SELECT * FROM dbo.Orders")]
     public void Reads_and_session_settings_do_not(string sql) =>
-        Assert.False(ReadOnlyGuard.MayWrite(sql));
+        Assert.All(Enum.GetValues<SqlDialect>(), d => Assert.False(ReadOnlyGuard.MayWrite(sql, d)));
 
     [Fact]
     public void Refusal_names_the_connection_and_how_to_allow_writes()

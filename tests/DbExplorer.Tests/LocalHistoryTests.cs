@@ -41,6 +41,38 @@ public sealed class LocalHistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Autosaves_in_a_row_keep_only_the_last_and_leave_the_other_versions()
+    {
+        var store = Store();
+        var key = LocalHistoryStore.KeyFor(Guid.NewGuid(), null);
+        foreach (var (text, reason) in new[]
+                 {
+                     ("select 1", LocalHistoryReason.Run), ("select 12", LocalHistoryReason.Autosaved),
+                     ("select 123", LocalHistoryReason.Autosaved)
+                 })
+        {
+            await store.RecordAsync(key, "t", null, text, reason);
+            Tick();
+        }
+        Assert.Equal(["select 123", "select 1"], (await store.LoadAsync(key))!.Versions.Select(v => v.Text));
+    }
+
+    [Fact]
+    public async Task Running_the_autosaved_text_keeps_it_when_a_later_autosave_comes()
+    {
+        var store = Store();
+        var key = LocalHistoryStore.KeyFor(Guid.NewGuid(), null);
+        await store.RecordAsync(key, "t", null, "select 1", LocalHistoryReason.Autosaved);
+        Tick();
+        await store.RecordAsync(key, "t", null, "select 1", LocalHistoryReason.Run);
+        Tick();
+        await store.RecordAsync(key, "t", null, "select 12", LocalHistoryReason.Autosaved);
+
+        Assert.Equal([("select 12", LocalHistoryReason.Autosaved), ("select 1", LocalHistoryReason.Run)],
+            (await store.LoadAsync(key))!.Versions.Select(v => (v.Text, v.Reason)));
+    }
+
+    [Fact]
     public async Task Blank_and_huge_texts_are_not_kept()
     {
         var store = Store();

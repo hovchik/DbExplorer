@@ -194,7 +194,7 @@ public partial class QueryViewModel
         sql = await FillParametersAsync(sql, session.Provider.ProviderKey);
         if (sql is null) return;
         // Analyze runs the statements (rolled back, but triggers fire and identities advance).
-        if (analyze && session.Profile.ReadOnly && ReadOnlyGuard.MayWrite(sql))
+        if (analyze && session.Profile.ReadOnly && ReadOnlyGuard.MayWrite(sql, DbExplorer.Application.Export.ResultExporter.DialectFor(session.Provider.ProviderKey)))
         {
             Status = ReadOnlyGuard.Refusal(session.Profile, "Explain Analyze");
             return;

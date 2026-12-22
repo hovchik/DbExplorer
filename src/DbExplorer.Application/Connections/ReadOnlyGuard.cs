@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DbExplorer.Application.Export;
 using DbExplorer.Application.Query;
 using DbExplorer.Core.Connections;
 
@@ -37,7 +38,7 @@ public static class ReadOnlyGuard
     /// <c>WHERE note = 'delete me'</c> still reads; dynamic SQL (EXEC, sp_executesql) and MySQL's executable comments
     /// (<c>/*! … */</c>) and nested comments always count as a write.
     /// </summary>
-    public static bool MayWrite(string sql)
+    public static bool MayWrite(string sql, SqlDialect dialect)
     {
         var tokens = SqlLexer.Tokenize(sql);
         // MySQL runs /*! … */, and ends a comment at its first */ where the lexer (like the other engines) nests: what
@@ -45,6 +46,11 @@ public static class ReadOnlyGuard
         if (tokens.Any(t => t.Kind == SqlTokenKind.Comment && t.Text.StartsWith("/*", StringComparison.Ordinal) &&
                             (t.Text.StartsWith("/*!", StringComparison.Ordinal) || t.Text.StartsWith("/*M!", StringComparison.Ordinal) ||
                              t.Text.IndexOf("/*", 2, StringComparison.Ordinal) >= 0)))
+            return true;
+        // Where the engine reads quotes or comments differently from the lexer, a ";" the lexer takes for text may end a
+        // statement, and what follows it would run unseen.
+        if (tokens.Any(t => MayMisread(t, dialect)) &&
+            tokens.Any(t => t.Kind is SqlTokenKind.String or SqlTokenKind.QuotedIdentifier or SqlTokenKind.Comment && t.Text.Contains(';')))
             return true;
         // "# …", $$…$$ and DELIMITER lines are comments or strings in one engine and code in another (SELECT 1 AS # DELETE …
         // on SQL Server), so their text still counts.
@@ -56,6 +62,28 @@ public static class ReadOnlyGuard
             _ => t.Text
         }));
         return WriteKeyword.IsMatch(code) || StartsUnknownStatement(sql);
+    }
+
+    /// <summary>Whether <paramref name="token"/> may end elsewhere in the engine than it does for the lexer.</summary>
+    private static bool MayMisread(SqlToken token, SqlDialect dialect) => (dialect, token.Kind) switch
+    {
+        // An array subscript, not a quoted name: it nests, and holds strings of its own.
+        (SqlDialect.Postgres, SqlTokenKind.QuotedIdentifier) => token.Text[0] == '[' && token.Text[1..].TrimEnd(']').IndexOfAny(['[', ']', '\'', '"', '$']) >= 0,
+        // "--" starts a comment only before a space, "#" starts one without.
+        (SqlDialect.MySql, SqlTokenKind.Comment) => token.Text.StartsWith("--", StringComparison.Ordinal) && token.Text.Length > 2 && !char.IsWhiteSpace(token.Text[2]),
+        (SqlDialect.MySql, SqlTokenKind.Word) => token.Text[0] == '#',
+        (SqlDialect.MySql, SqlTokenKind.String or SqlTokenKind.QuotedIdentifier) => EscapesQuote(token.Text),
+        _ => false
+    };
+
+    /// <summary>Whether a '…' or "…" holds its own quote after a backslash, which escapes it in MySQL.</summary>
+    private static bool EscapesQuote(string text)
+    {
+        if (text[0] is '`' or '[') return false;
+        var open = text.IndexOfAny(['\'', '"']);
+        for (var i = open + 1; i < text.Length - 1; i++)
+            if (text[i] == '\\' && text[++i] == text[open]) return true;
+        return false;
     }
 
     /// <summary>Whether a statement starts with a name or a word not in <see cref="ReadingStarts"/>.</summary>

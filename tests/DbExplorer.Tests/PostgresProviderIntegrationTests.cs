@@ -84,6 +84,18 @@ public sealed class PostgresProviderIntegrationTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task Databases_the_login_may_not_connect_to_are_left_out_not_skipped()
+    {
+        Skip.If(Settings is null);
+        await using (var admin = await OpenAsync(Profile("postgres")))
+            await Exec(admin, $"REVOKE CONNECT ON DATABASE {Database} FROM PUBLIC");
+        await using var provider = new PostgresProvider(Profile("", Login, LoginPassword));
+
+        Assert.DoesNotContain(await provider.GetObjectsAsync(), o => o.Database == Database);
+        Assert.DoesNotContain(provider.SkippedDatabases, d => d.Contains(Database));
+    }
+
+    [SkippableFact]
     public async Task All_databases_connection_works_for_a_login_without_a_database_of_its_name()
     {
         Skip.If(Settings is null);

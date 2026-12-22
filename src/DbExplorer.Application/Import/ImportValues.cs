@@ -140,8 +140,14 @@ public static partial class ImportValues
         return DateTimeOffset.TryParse(text, CultureInfo.CurrentCulture, styles, out var local) ? local : null;
     }
 
+    /// <summary>Hours past 23: TimeSpan.Parse reads 26:00:00 as 26 days.</summary>
+    [GeneratedRegex(@"^(?<sign>-?)(?<hours>\d{2,6})(?<rest>:[0-5]\d(:[0-5]\d(\.\d{1,7})?)?)$")]
+    private static partial Regex LongTime();
+
     private static object? ParseTime(string text) =>
-        TimeSpan.TryParse(text, Inv, out var ts) ? ts
+        LongTime().Match(text) is { Success: true } m && int.Parse(m.Groups["hours"].Value, Inv) is >= 24 and var hours &&
+        TimeSpan.Parse("0" + m.Groups["rest"].Value, Inv) + TimeSpan.FromHours(hours) is var time ? m.Groups["sign"].Length > 0 ? -time : time
+        : TimeSpan.TryParse(text, Inv, out var ts) ? ts
         : DateTime.TryParse(text, CultureInfo.CurrentCulture, DateTimeStyles.NoCurrentDateDefault, out var dt) && dt.Date == DateTime.MinValue.Date ? dt.TimeOfDay
         : null;
 

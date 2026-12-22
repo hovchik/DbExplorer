@@ -12,6 +12,32 @@ namespace DbExplorer.Tests;
 /// is read back from backup files.</summary>
 public sealed class BackupTests
 {
+    [Fact]
+    public async Task A_file_is_replaced_only_by_a_finished_backup()
+    {
+        var folder = Directory.CreateTempSubdirectory("dbx-replace-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "shop.sql");
+            await File.WriteAllTextAsync(file, "old");
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() => ClientTools.ReplaceFileAsync(file, async part =>
+            {
+                await File.WriteAllTextAsync(part, "half");
+                throw new OperationCanceledException();
+            }));
+            Assert.Equal("old", await File.ReadAllTextAsync(file));
+
+            await ClientTools.ReplaceFileAsync(file, part => File.WriteAllTextAsync(part, "new"));
+            Assert.Equal("new", await File.ReadAllTextAsync(file));
+            Assert.Single(Directory.GetFiles(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
     private static ConnectionProfile Pg(Action<ConnectionProfile>? change = null)
     {
         var p = new ConnectionProfile { ProviderKey = "Postgres", Host = "db.example", Port = 5433, UserName = "app", Password = "s3cret", Database = "shop" };

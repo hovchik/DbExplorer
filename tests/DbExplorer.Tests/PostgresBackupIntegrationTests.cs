@@ -96,6 +96,20 @@ public sealed class PostgresBackupIntegrationTests : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task A_failed_backup_leaves_the_file_it_would_have_replaced()
+    {
+        await SupportOrSkipAsync();
+        var file = Path.Combine(_folder, "old.dump");
+        await File.WriteAllTextAsync(file, "the last good backup");
+
+        await Assert.ThrowsAsync<BackupException>(() =>
+            _provider!.BackupAsync(new BackupRequest { Database = "dbx_no_such_database", Path = file, Format = BackupFormat.Custom }, null, new Lines()));
+
+        Assert.Equal("the last good backup", await File.ReadAllTextAsync(file));
+        Assert.Single(Directory.GetFiles(_folder));
+    }
+
+    [SkippableFact]
     public async Task A_custom_archive_restores_into_a_new_database_and_over_an_existing_one()
     {
         var support = await SupportOrSkipAsync();

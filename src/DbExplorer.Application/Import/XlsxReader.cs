@@ -43,15 +43,16 @@ public sealed partial class XlsxReader : IDisposable
     /// <summary>The worksheets in workbook order.</summary>
     public IReadOnlyList<string> SheetNames => _sheets.Select(s => s.Name).ToList();
 
-    public IEnumerable<string[]> ReadRows(string? sheet = null)
+    /// <param name="decimalSeparator">What number cells are written with; text cells are left as they are.</param>
+    public IEnumerable<string[]> ReadRows(string? sheet = null, char decimalSeparator = '.')
     {
         var index = sheet is null ? 0 : _sheets.FindIndex(s => string.Equals(s.Name, sheet, StringComparison.OrdinalIgnoreCase));
         if (index < 0 || index >= _sheets.Count) throw new FormatException(sheet is null ? "The workbook has no sheets." : $"The workbook has no sheet named {sheet}.");
         var entry = _zip.GetEntry(_sheets[index].Path) ?? throw new FormatException($"Sheet {_sheets[index].Name} is missing from the workbook.");
-        return ReadSheet(entry);
+        return ReadSheet(entry, decimalSeparator);
     }
 
-    private IEnumerable<string[]> ReadSheet(ZipArchiveEntry entry)
+    private IEnumerable<string[]> ReadSheet(ZipArchiveEntry entry, char decimalSeparator)
     {
         using var stream = entry.Open();
         using var xml = XmlReader.Create(stream, new XmlReaderSettings { IgnoreWhitespace = false, DtdProcessing = DtdProcessing.Prohibit });
@@ -68,7 +69,7 @@ public sealed partial class XlsxReader : IDisposable
                 var reference = xml.GetAttribute("r");
                 var type = xml.GetAttribute("t");
                 var style = int.TryParse(xml.GetAttribute("s"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var s) ? s : 0;
-                var text = ReadCell(xml, type, style);
+                var text = ReadCell(xml, type, style, decimalSeparator);
                 var column = reference is null ? cells.Count : ColumnIndex(reference);
                 while (cells.Count < column) cells.Add("");
                 if (column < cells.Count) cells[column] = text;
@@ -80,7 +81,7 @@ public sealed partial class XlsxReader : IDisposable
     }
 
     /// <summary>The text of one &lt;c&gt; element; leaves the reader on its end.</summary>
-    private string ReadCell(XmlReader xml, string? type, int style)
+    private string ReadCell(XmlReader xml, string? type, int style, char decimalSeparator)
     {
         if (xml.IsEmptyElement) return "";
         var depth = xml.Depth;
@@ -113,9 +114,10 @@ public sealed partial class XlsxReader : IDisposable
         if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) return value;
         if (_dateStyles.Contains(style)) return FormatDate(number);
         // Whole numbers without ".0" or an exponent; others as Excel stores them (shortest round-trip form).
+        if (long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _)) return value; // a double keeps 15 digits
         return number == Math.Floor(number) && Math.Abs(number) < 1e15
             ? ((long)number).ToString(CultureInfo.InvariantCulture)
-            : number.ToString("R", CultureInfo.InvariantCulture);
+            : number.ToString("R", CultureInfo.InvariantCulture).Replace('.', decimalSeparator);
     }
 
     private string FormatDate(double serial)

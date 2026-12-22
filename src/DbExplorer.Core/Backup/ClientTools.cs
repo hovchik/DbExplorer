@@ -244,6 +244,30 @@ public static partial class ClientTools
     /// <summary>A file only the current user can read, for passing a password to a tool; deleted on dispose.</summary>
     public static PrivateFile WritePrivateFile(string content) => new(content);
 
+    /// <summary>Has <paramref name="write"/> make the file under another name next to <paramref name="path"/> and moves it there
+    /// when it is finished, so a failed or cancelled backup never costs the one it was to replace.</summary>
+    public static async Task ReplaceFileAsync(string path, Func<string, Task> write)
+    {
+        var part = $"{path}.{Guid.NewGuid():N}.part";
+        try
+        {
+            await write(part);
+        }
+        catch
+        {
+            try { File.Delete(part); } catch (Exception) { /* left for the user */ }
+            throw;
+        }
+        try
+        {
+            File.Move(part, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new BackupException($"The backup is finished, but {path} could not be replaced ({ex.Message}). It was kept as {part}.", inner: ex);
+        }
+    }
+
     public sealed class PrivateFile : IDisposable
     {
         public string Path { get; }

@@ -10,8 +10,6 @@ public sealed class ConnectionStore(AppPaths paths, ISecretProtector protector)
 
     private readonly SemaphoreSlim _saveGate = new(1, 1);
 
-    public bool CanSavePasswords => protector.IsSupported;
-
     public async Task<IReadOnlyList<ConnectionProfile>> LoadAsync(CancellationToken ct = default)
     {
         if (!File.Exists(paths.ConnectionsFile)) return [];

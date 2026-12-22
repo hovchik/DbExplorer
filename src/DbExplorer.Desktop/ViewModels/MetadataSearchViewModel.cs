@@ -421,12 +421,6 @@ public partial class MetadataSearchViewModel(MetadataSearchService service, Defi
     }
 
     [RelayCommand]
-    private void ToggleExpanded(MetadataSearchRow? row)
-    {
-        if (row is not null) SetExpanded(row, !row.IsExpanded);
-    }
-
-    [RelayCommand]
     private void CollapseAll()
     {
         foreach (var g in _groups) _collapsed.Add(Key(g));

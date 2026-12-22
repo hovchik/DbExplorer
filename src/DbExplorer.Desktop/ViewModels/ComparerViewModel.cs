@@ -170,9 +170,6 @@ public partial class ComparerViewModel(
 
     partial void OnIsConnectionsExpandedChanged(bool value) => OnPropertyChanged(nameof(ConnectionsToggleText));
 
-    [RelayCommand]
-    private void ToggleConnections() => IsConnectionsExpanded = !IsConnectionsExpanded;
-
     /// <summary>"dev · Shop · dbo.Customers": what each side compares, for the collapsed header.</summary>
     public string LeftSummary => Summarize(LeftSession, SelectedLeftDatabase, SelectedLeftObject);
     public string RightSummary => Summarize(RightSession, SelectedRightDatabase, SelectedRightObject);

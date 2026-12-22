@@ -105,7 +105,7 @@ public partial class ImportDataViewModel : ViewModelBase
 
     public IReadOnlyList<string> Delimiters { get; } = ["Comma ( , )", "Semicolon ( ; )", "Tab", "Pipe ( | )"];
     [ObservableProperty] private string _delimiter = "Comma ( , )";
-    public IReadOnlyList<string> Encodings { get; } = ["UTF-8", "UTF-16", "Latin-1 (Western European)"];
+    public IReadOnlyList<string> Encodings { get; } = ["UTF-8", "UTF-16", "Windows-1252 (Western European)"];
     [ObservableProperty] private string _encoding = "UTF-8";
     [ObservableProperty] private IReadOnlyList<string> _sheets = [];
     [ObservableProperty] private string? _sheet;
@@ -213,9 +213,10 @@ public partial class ImportDataViewModel : ViewModelBase
     {
         Kind = _file?.Kind ?? ImportFileKind.Delimited,
         Delimiter = Delimiter switch { "Semicolon ( ; )" => ';', "Tab" => '\t', "Pipe ( | )" => '|', _ => ',' },
-        Encoding = Encoding switch { "UTF-16" => "utf-16", "Latin-1 (Western European)" => "iso-8859-1", _ => "utf-8" },
+        Encoding = Encoding switch { "UTF-16" => "utf-16", "Windows-1252 (Western European)" => "windows-1252", _ => "utf-8" },
         HasHeader = HasHeader,
         Sheet = Sheet,
+        DecimalSeparator = ValueOptions.DecimalSeparator,
         SkipRows = (int)Math.Max(0, SkipRows)
     };
 
@@ -233,7 +234,7 @@ public partial class ImportDataViewModel : ViewModelBase
     private static string EncodingName(string? webName) => webName switch
     {
         "utf-16" or "utf-16BE" or "unicodeFFFE" => "UTF-16",
-        "iso-8859-1" => "Latin-1 (Western European)",
+        "windows-1252" => "Windows-1252 (Western European)",
         _ => "UTF-8"
     };
 
@@ -255,7 +256,7 @@ public partial class ImportDataViewModel : ViewModelBase
     partial void OnSkipRowsChanged(decimal value) => _ = ReloadIfReadyAsync();
     partial void OnEmptyIsNullChanged(bool value) => OptionsChanged();
     partial void OnNullTextChanged(string value) => OptionsChanged();
-    partial void OnDecimalSeparatorChanged(string value) => OptionsChanged(retype: true);
+    partial void OnDecimalSeparatorChanged(string value) => _ = DecimalSeparatorChangedAsync();
     partial void OnDateFormatChanged(string value) => OptionsChanged(retype: true);
     partial void OnTrimTextChanged(bool value) => OptionsChanged();
     partial void OnSkipInvalidRowsChanged(bool value) => UpdateCheckSummary();
@@ -274,25 +275,50 @@ public partial class ImportDataViewModel : ViewModelBase
 
     private Task ReloadIfReadyAsync() => _loading || _file is null ? Task.CompletedTask : ReloadAsync(guessSeparator: false);
 
-    private async Task ReloadAsync(bool guessSeparator)
+    private async Task<ImportPreview?> ReadPreviewAsync(ImportFile file)
     {
-        if (_file is not { } file) return;
         var format = Format;
         try
         {
-            _filePreview = await Task.Run(() => file.Preview(format, PreviewRows));
+            return await Task.Run(() => file.Preview(format, PreviewRows));
         }
         catch (Exception ex) when (ex is IOException or FormatException or ArgumentException or InvalidDataException)
         {
             Status = "The file cannot be read this way: " + ex.Message;
-            return;
+            return null;
         }
+    }
+
+    /// <summary>A workbook's number cells are written with the separator, so its preview is read again.</summary>
+    private async Task DecimalSeparatorChangedAsync()
+    {
+        if (_loading || _file is not { } file) return;
+        if (IsExcel)
+        {
+            if (await ReadPreviewAsync(file) is not { } preview) return;
+            _filePreview = preview;
+        }
+        OptionsChanged(retype: true);
+    }
+
+    private async Task ReloadAsync(bool guessSeparator)
+    {
+        if (_file is not { } file) return;
         if (guessSeparator)
         {
             _loading = true;
-            DecimalSeparator = ImportValues.GuessDecimalSeparator(_filePreview.Rows.SelectMany(r => r)) == ',' ? DecimalSeparators[1] : DecimalSeparators[0];
+            DecimalSeparator = DecimalSeparators[0];
             _loading = false;
         }
+        if (await ReadPreviewAsync(file) is not { } preview) return;
+        if (guessSeparator && ImportValues.GuessDecimalSeparator(preview.Rows.SelectMany(r => r)) == ',')
+        {
+            _loading = true;
+            DecimalSeparator = DecimalSeparators[1];
+            _loading = false;
+            if (IsExcel && (preview = await ReadPreviewAsync(file)) is null) return;
+        }
+        _filePreview = preview;
         FileInfo = $"{(file.Kind == ImportFileKind.Excel ? "Excel workbook" : "Text file")} · {_filePreview.ColumnCount} column(s)" +
                    (_filePreview.ReachedEnd ? $" · {_filePreview.Rows.Count:N0} row(s)" : $" · the preview shows the first {PreviewRows} rows");
         RebuildMappings();
@@ -556,7 +582,7 @@ public partial class ImportDataViewModel : ViewModelBase
             var result = await Task.Run(() => TableImport.RunAsync(_session.Provider, plan, file.ReadDataRows(format), first, TimeoutSeconds, progress, cts.Token));
             Progress = 100;
             var skipped = result.Skipped > 0 ? $"; {result.Skipped:N0} row(s) that did not fit were left out" : "";
-            Status = $"Imported {result.Imported:N0} row(s) into {where} in {result.Elapsed.TotalSeconds:N1} s{skipped}.";
+            Status = $"Imported {result.Imported:N0} row(s) into {where} in {result.Elapsed.TotalSeconds:N1} s{skipped}. {result.Note}".TrimEnd();
             if (plan.CreateScript is not null || plan.DeleteExisting || result.Imported > 0) await RefreshCatalogAsync(plan);
         }
         catch (OperationCanceledException)

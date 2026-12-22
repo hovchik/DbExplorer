@@ -1,4 +1,5 @@
 using System.Text;
+using DbExplorer.Application.Query;
 
 namespace DbExplorer.Application.Import;
 
@@ -12,8 +13,11 @@ public static class DelimitedText
     /// <summary>The delimiters the importer recognises, in the order a tie is broken.</summary>
     public static readonly char[] Candidates = [',', ';', '\t', '|'];
 
-    public static IEnumerable<string[]> ReadRows(TextReader reader, char delimiter, char quote = '"')
+    /// <param name="cutOff">The text is only the start of a file, so it may end inside a quoted field.</param>
+    /// <exception cref="FormatException">The text ends inside a quoted field: its closing quote is missing.</exception>
+    public static IEnumerable<string[]> ReadRows(TextReader reader, char delimiter, char quote = '"', bool cutOff = false)
     {
+        long rows = 0;
         var fields = new List<string>();
         var field = new StringBuilder();
         var inQuotes = false;
@@ -57,6 +61,7 @@ public static class DelimitedText
                 if (rowHasContent || field.Length > 0)
                 {
                     fields.Add(field.ToString());
+                    rows++;
                     yield return fields.ToArray();
                 }
                 fields.Clear();
@@ -71,6 +76,8 @@ public static class DelimitedText
             }
         }
 
+        if (inQuotes && !cutOff)
+            throw new FormatException($"A quote ({quote}) opened in row {rows + 1:N0} is never closed, so the rest of the file reads as one field. Close it in the file, or double it if it is part of the text.");
         if (rowHasContent || field.Length > 0)
         {
             fields.Add(field.ToString());
@@ -92,7 +99,7 @@ public static class DelimitedText
         var bestScore = 0.0;
         foreach (var candidate in Candidates)
         {
-            var rows = ParseAll(sample, candidate, quote);
+            IReadOnlyList<string[]> rows = ReadRows(new StringReader(sample), candidate, quote, cutOff: true).ToList();
             if (rows.Count > 1) rows = rows.Take(rows.Count - 1).ToList();
             if (rows.Count == 0) continue;
             var counts = rows.Select(r => r.Length).ToList();
@@ -110,13 +117,13 @@ public static class DelimitedText
     }
 
     /// <summary>The text encoding of a file's first bytes: a byte order mark, else UTF-8 when the bytes are valid UTF-8,
-    /// else Windows' Western European code page as Latin-1 (what Excel writes for "CSV" on many systems).</summary>
+    /// else Windows-1252 (what Excel writes for "CSV" on many systems).</summary>
     public static Encoding DetectEncoding(ReadOnlySpan<byte> head)
     {
         if (head.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF })) return new UTF8Encoding(false);
         if (head.StartsWith(new byte[] { 0xFF, 0xFE })) return Encoding.Unicode;
         if (head.StartsWith(new byte[] { 0xFE, 0xFF })) return Encoding.BigEndianUnicode;
-        return IsValidUtf8(head) ? new UTF8Encoding(false) : Encoding.Latin1;
+        return IsValidUtf8(head) ? new UTF8Encoding(false) : SqlFileEncodings.For(SqlFileEncodings.Windows1252, strict: false);
     }
 
     /// <summary>Valid UTF-8, allowing a sequence cut off at the end of the sample.</summary>

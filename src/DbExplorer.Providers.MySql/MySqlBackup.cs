@@ -157,20 +157,19 @@ public static class MySqlBackup
         var (dump, _, mariaDbTools) = await FindAsync(toolFolder, mariaDb, ct);
         if (dump is null) throw new BackupException("mysqldump was not found on this computer. Install the client tools, or pick the folder that has them.");
         using var options = ClientTools.WritePrivateFile(OptionFile(p, mariaDbTools));
-        var args = DumpArguments(options.Path, r, mariaDbTools, mariaDb);
-        progress.Report(new BackupProgress(Shown(dump.Name, args)));
         var tables = 0;
-        var result = await ClientTools.RunAsync(dump.Path, args, null, line =>
+        await ClientTools.ReplaceFileAsync(r.Path, async part =>
         {
-            if (line.StartsWith("-- Sending SELECT query", StringComparison.Ordinal) ||
-                line.StartsWith("-- Retrieving table structure", StringComparison.Ordinal) && r.SchemaOnly) tables++;
-            progress.Report(new BackupProgress(line));
-        }, null, null, ct);
-        if (result.ExitCode != 0)
-        {
-            try { File.Delete(r.Path); } catch (Exception) { /* left for the user */ }
-            throw new BackupException($"{dump.Name} stopped with an error: " + LastError(result), result.Output);
-        }
+            var args = DumpArguments(options.Path, r with { Path = part }, mariaDbTools, mariaDb);
+            progress.Report(new BackupProgress(Shown(dump.Name, args)));
+            var result = await ClientTools.RunAsync(dump.Path, args, null, line =>
+            {
+                if (line.StartsWith("-- Sending SELECT query", StringComparison.Ordinal) ||
+                    line.StartsWith("-- Retrieving table structure", StringComparison.Ordinal) && r.SchemaOnly) tables++;
+                progress.Report(new BackupProgress(line));
+            }, null, null, ct);
+            if (result.ExitCode != 0) throw new BackupException($"{dump.Name} stopped with an error: " + LastError(result), result.Output);
+        });
         progress.Report(new BackupProgress(r.SchemaOnly ? "Backup finished (schema only)." : $"Backup finished: {tables:N0} table(s) with their rows.", 100));
     }
 

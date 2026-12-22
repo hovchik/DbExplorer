@@ -215,6 +215,48 @@ public class MigrationScriptTests
         Assert.DoesNotContain("shop_dev", script.Script);
     }
 
+    private static MetadataSnapshot Orders(bool withNote, string viewText = "SELECT id FROM orders") => new()
+    {
+        Objects =
+        [
+            new DbObject { Schema = "public", Name = "orders", Type = DbObjectType.Table },
+            new DbObject { Schema = "public", Name = "open_orders", Type = DbObjectType.View }
+        ],
+        Columns = new[] { "id", "note" }.Take(withNote ? 2 : 1)
+            .Select((c, i) => new DbColumn { Schema = "public", Table = "orders", Name = c, Ordinal = i + 1, DataType = "integer", BaseType = "integer", IsNullable = true }).ToList(),
+        Modules = [new DbModule { Schema = "public", Name = "open_orders", Type = DbObjectType.View, Definition = "CREATE OR REPLACE VIEW public.open_orders AS " + viewText }],
+        ForeignKeys = [],
+        Indexes = [],
+        RefreshedAt = DateTimeOffset.Now
+    };
+
+    [Fact]
+    public void A_view_dropped_for_a_selected_table_is_created_again_as_it_was()
+    {
+        var script = Build(Orders(true, "SELECT id, 1 FROM orders"), Orders(false), Pg, new MigrationOptions { Only = [(DbObjectType.Table, "public", "orders")] });
+
+        var drop = script.Script.IndexOf("DROP VIEW \"public\".\"open_orders\";", StringComparison.Ordinal);
+        var alter = script.Script.IndexOf("ALTER TABLE", StringComparison.Ordinal);
+        var create = script.Script.IndexOf("CREATE OR REPLACE VIEW public.open_orders AS SELECT id FROM orders;", StringComparison.Ordinal);
+        Assert.True(drop > 0 && alter > drop && create > alter, script.Script);
+        Assert.Equal(MigrationAction.Replace, Item(script, "public.open_orders").Action);
+    }
+
+    [Fact]
+    public void A_view_created_again_gets_its_extras_back_or_a_warning()
+    {
+        var extras = new[] { "GRANT SELECT ON public.open_orders TO reader" }.ToLookup(_ => ("public", "open_orders"));
+        MigrationScript Run(string text, ILookup<(string, string), string>? read) =>
+            MigrationScriptBuilder.Build(new MigrationSide(Orders(true, text), Pg, null), new MigrationSide(Orders(false), Pg, null, ViewExtras: read));
+
+        var same = Run("SELECT id FROM orders", extras);
+        Assert.True(same.Script.IndexOf("GRANT SELECT ON public.open_orders TO reader;", StringComparison.Ordinal) >
+                    same.Script.IndexOf("CREATE OR REPLACE VIEW", StringComparison.Ordinal), same.Script);
+        Assert.Empty(same.Warnings);
+        Assert.Contains("public.open_orders", Assert.Single(Run("SELECT id, 1 FROM orders", extras).Warnings));
+        Assert.Contains("public.open_orders", Assert.Single(Run("SELECT id FROM orders", null).Warnings));
+    }
+
     [Fact]
     public void Serial_column_gets_its_sequence_created_first_and_owned_after()
     {

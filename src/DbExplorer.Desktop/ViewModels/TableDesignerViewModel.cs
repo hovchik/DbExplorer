@@ -1135,7 +1135,6 @@ public sealed class DesignSuggestionItem(DesignSuggestion suggestion)
     public string SeverityText => Suggestion.Severity switch { DesignSeverity.Error => "Fix", DesignSeverity.Warning => "Check", _ => "Tip" };
     public bool IsError => Suggestion.Severity == DesignSeverity.Error;
     public bool IsWarning => Suggestion.Severity == DesignSeverity.Warning;
-    public bool IsTip => Suggestion.Severity == DesignSeverity.Tip;
     public IBrush SeverityColor => Suggestion.Severity switch { DesignSeverity.Error => ErrorBrush, DesignSeverity.Warning => WarningBrush, _ => TipBrush };
 
     private static readonly IBrush ErrorBrush = new SolidColorBrush(Color.Parse("#D13438"));

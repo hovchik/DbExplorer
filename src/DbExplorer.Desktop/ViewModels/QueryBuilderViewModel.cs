@@ -29,7 +29,6 @@ public partial class QueryBuilderViewModel(SessionService sessions) : ViewModelB
     [ObservableProperty] private string? _selectedDatabase;
     [ObservableProperty] private string _tableFilter = "";
     [ObservableProperty] private IReadOnlyList<DbObject> _availableTables = [];
-    [ObservableProperty] private DbObject? _selectedAvailableTable;
 
     /// <summary>The table list as shown: tables a foreign key links to the query first, then the rest.</summary>
     [ObservableProperty] private IReadOnlyList<TableChoice> _tableChoices = [];
@@ -52,7 +51,6 @@ public partial class QueryBuilderViewModel(SessionService sessions) : ViewModelB
     // Static, so the row combo boxes have their items before their selection is bound.
     public static IReadOnlyList<JoinKind> JoinKinds { get; } = Enum.GetValues<JoinKind>();
     public static IReadOnlyList<ColumnAggregate> Aggregates { get; } = Enum.GetValues<ColumnAggregate>();
-    public static IReadOnlyList<SortDirection> SortDirections { get; } = Enum.GetValues<SortDirection>();
 
     public bool HasTables => Tables.Count > 0;
     public bool HasJoins => Joins.Count > 0;
@@ -191,15 +189,7 @@ public partial class QueryBuilderViewModel(SessionService sessions) : ViewModelB
         OnPropertyChanged(nameof(HasRelatedTables));
     }
 
-    partial void OnSelectedChoiceChanged(TableChoice? value) => SelectedAvailableTable = value?.Object;
-
     // ----- Tables -----
-
-    [RelayCommand]
-    private void AddSelectedTable()
-    {
-        if (SelectedAvailableTable is { } table) AddTable(table, null);
-    }
 
     /// <summary>Places a table (at <paramref name="x"/>,<paramref name="y"/> when dropped there, else beside the table
     /// it joins to, or right of the others) and joins it to the tables already placed on their foreign keys.</summary>

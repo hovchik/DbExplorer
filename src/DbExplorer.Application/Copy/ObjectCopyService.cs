@@ -663,7 +663,7 @@ public sealed class ObjectCopyService(DefinitionService definitions, QueryExecut
 
         var select = c.Source.SelectTop(
             string.Join(", ", stream.SourceColumns.Select(c.Source.SelectExpression)), c.Source.Table(table.Schema, table.Name),
-            stream.RowFilter, string.Join(", ", keys.Select(c.Source.Quote)), c.Options.PageSize);
+            stream.RowFilter, KeyOrder(c.Source, c.Source.Table(table.Schema, table.Name), keys), c.Options.PageSize);
         var description =
             $"-- {count:N0} row(s) are streamed from the left when this runs, {c.Options.PageSize:N0} per page, in key order:\n" +
             $"--   {select.ReplaceLineEndings(" ")}\n" +
@@ -1145,7 +1145,7 @@ public sealed class ObjectCopyService(DefinitionService definitions, QueryExecut
         var columns = string.Join(", ", stream.SourceColumns.Select(source.SelectExpression));
         var keyIndexes = stream.KeyColumns.Select(k => stream.SourceColumns.ToList().FindIndex(col => Same(col.Name, k))).ToList();
         var keyColumns = keyIndexes.Select(i => stream.SourceColumns[i]).ToList();
-        var orderBy = string.Join(", ", keyColumns.Select(col => source.Quote(col.Name)));
+        var orderBy = KeyOrder(source, table, stream.KeyColumns);
         var names = stream.TargetColumns.Select(col => col.Name).ToList();
         var pageSize = Math.Max(1, options.PageSize);
 
@@ -1179,6 +1179,11 @@ public sealed class ObjectCopyService(DefinitionService definitions, QueryExecut
         }
         return affected;
     }
+
+    /// <summary>The key columns with their table: a bare name would sort by the select list's alias, which is text for some
+    /// types, while <see cref="KeysetPredicate"/> compares the column itself, and pages would skip rows.</summary>
+    private static string KeyOrder(SqlDialect dialect, string table, IEnumerable<string> keys) =>
+        string.Join(", ", keys.Select(k => $"{table}.{dialect.Quote(k)}"));
 
     /// <summary>Rows after <paramref name="lastKey"/> in key order: (k1 &gt; v1) OR (k1 = v1 AND k2 &gt; v2) ...
     /// (spelled out because SQL Server has no row-value comparison).</summary>

@@ -34,12 +34,6 @@ public sealed class MetadataCache(AppPaths paths)
     public Task SaveAsync(string key, MetadataSnapshot snapshot, CancellationToken ct = default) =>
         Task.Run(() => Save(key, snapshot, ct), ct);
 
-    public void Invalidate(string key)
-    {
-        var file = FilePath(key);
-        if (File.Exists(file)) File.Delete(file);
-    }
-
     private string FilePath(string key) => Path.Combine(paths.CacheDirectory, $"{key}.db");
 
     private static SqliteConnection Open(string file)

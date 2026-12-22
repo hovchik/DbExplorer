@@ -274,9 +274,10 @@ public abstract class SqlDialect
         public override (string Before, string After) IdentityInsertScope(string table) => ("", "");
 
         public override string ResetSequence(string schema, string name, string column) =>
-            // pg_get_serial_sequence returns NULL for a column without a sequence, and setval(NULL, ...) is a no-op.
-            $"SELECT setval(pg_get_serial_sequence({Literal(Table(schema, name))}, {Literal(column)}), " +
-            $"COALESCE((SELECT MAX({Quote(column)}) FROM {Table(schema, name)}), 0) + 1, false);";
+            // No row (so nothing happens) for a column without a sequence, or when it is already past the rows: never back.
+            $"SELECT setval(s.seqrelid::regclass, s.top) FROM (SELECT q.*, (SELECT MAX({Quote(column)}) FROM {Table(schema, name)}) AS top " +
+            $"FROM pg_sequence q WHERE q.seqrelid = pg_get_serial_sequence({Literal(Table(schema, name))}, {Literal(column)})::regclass) s " +
+            "WHERE s.seqincrement > 0 AND s.top > COALESCE(pg_sequence_last_value(s.seqrelid), s.seqstart - 1);";
 
         public override string SelectExpression(DbColumn column)
         {

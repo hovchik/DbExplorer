@@ -34,9 +34,12 @@ public sealed record MigrationItem(MigrationAction Action, DbObjectType Type, st
 /// <summary>One side of a migration: the catalog of a database and what was read from the server besides it.</summary>
 /// <param name="Database">The database on that side; null or empty when the connection holds a single database.</param>
 /// <param name="Constraints">Column defaults of the tables (read from the server); a missing table counts as having none.</param>
+/// <param name="ViewExtras">What <see cref="PostgresViewExtras"/> read: the statements that give a view its indexes, permissions and
+/// comments back after it was dropped and created again; null when they were not read.</param>
 public sealed record MigrationSide(
     MetadataSnapshot Snapshot, string ProviderKey, string? Database,
-    IReadOnlyDictionary<DbObject, DbTableConstraints>? Constraints = null);
+    IReadOnlyDictionary<DbObject, DbTableConstraints>? Constraints = null,
+    ILookup<(string Schema, string Name), string>? ViewExtras = null);
 
 public sealed record MigrationOptions
 {
@@ -266,12 +269,15 @@ public static class MigrationScriptBuilder
         }
 
         var create = new List<(DbObjectType Type, string Schema, string Name, string Statement)>();
+        var recreated = new HashSet<(int, string, string)>();
+        string Extras(Module view) => string.Concat((target.ViewExtras?[(view.Schema, view.Name)] ?? []).Select(s => "\n" + d.AsStatement(s)));
         foreach (var (key, module) in sourceModules)
         {
             if (!Included(module.Type, module.SourceSchema, module.Name)) continue;
             targetModules.TryGetValue(key, out var existing);
             if (module.Definitions.Count == 0)
             {
+                if (rebuilt.Contains(key)) continue; // put back as it was, below
                 items.Add(existing is null
                     ? new MigrationItem(MigrationAction.Manual, module.Type, module.Schema, module.Name,
                         "The source definition is not readable (encrypted, or no permission); create it by hand")
@@ -291,7 +297,10 @@ public static class MigrationScriptBuilder
             var statement = string.Join(d.EndOfStep, module.Definitions.Select(text =>
                 d.AsStatement(replace ? d.ToReplaceDefinition(text, module.Type) : text)));
             var verb = recreate ? "Re-create" : replace ? "Replace" : "New";
-            create.Add((module.Type, module.Schema, module.Name, $"-- {verb} {Humanize(module.Type)} {module.Schema}.{module.Name}\n" + statement));
+            create.Add((module.Type, module.Schema, module.Name, $"-- {verb} {Humanize(module.Type)} {module.Schema}.{module.Name}\n" + statement + (recreate ? Extras(existing!) : "")));
+            if (recreate) recreated.Add(key);
+            if (recreate && differs && Extras(existing!).Length > 0)
+                warnings.Add($"{module.Schema}.{module.Name}: its definition changes, and it gets back the indexes, permissions and comments it had. Check that they still fit.");
             var overloads = module.Definitions.Count > 1 ? $" ({module.Definitions.Count} overloads)" : "";
             items.Add(new MigrationItem(existing is null ? MigrationAction.Create : MigrationAction.Replace, module.Type, module.Schema, module.Name,
                 (existing is null ? "Only on the source" : differs ? "Definition differs" : "Same definition") + overloads +
@@ -306,15 +315,7 @@ public static class MigrationScriptBuilder
             var drop = DropModule(d, provider, module);
             if (!options.DropExtras || drop is null)
             {
-                if (rebuilt.Contains(key))
-                {
-                    // Only on the target, but in the way of a table change: put back as it was.
-                    create.Add((module.Type, module.Schema, module.Name, $"-- Re-create {Humanize(module.Type)} {module.Schema}.{module.Name} as it was\n" +
-                                                                       string.Join(d.EndOfStep, module.Definitions.Select(d.AsStatement))));
-                    items.Add(new MigrationItem(MigrationAction.Replace, module.Type, module.Schema, module.Name,
-                        "Only on the target; dropped and created again as it was around the table changes"));
-                    continue;
-                }
+                if (rebuilt.Contains(key)) continue; // put back as it was, below
                 leftAlone.Add(drop ?? $"-- {Humanize(module.Type)} {module.Schema}.{module.Name} (drop it by hand)");
                 items.Add(new MigrationItem(options.DropExtras ? MigrationAction.Manual : MigrationAction.Unchanged, module.Type, module.Schema, module.Name,
                     options.DropExtras ? "Only on the target; drop it by hand (the statement needs its signature or table)" : "Only on the target; left alone"));
@@ -324,6 +325,18 @@ public static class MigrationScriptBuilder
             else dropModules.Add(drop);
             items.Add(new MigrationItem(MigrationAction.Drop, module.Type, module.Schema, module.Name, "Only on the target"));
         }
+
+        // Not selected, or only on the target, but in the way of a change: put back as they were.
+        foreach (var view in rebuilt.Where(k => !recreated.Contains(k)).Select(k => targetModules[k]).Where(m => !droppedViews.Contains(m)))
+        {
+            create.Add((view.Type, view.Schema, view.Name, $"-- Re-create {Humanize(view.Type)} {view.Schema}.{view.Name} as it was\n" +
+                                                           string.Join(d.EndOfStep, view.Definitions.Select(d.AsStatement)) + Extras(view)));
+            items.Add(new MigrationItem(MigrationAction.Replace, view.Type, view.Schema, view.Name,
+                "Dropped and created again as it was around the changes"));
+        }
+        if (target.ViewExtras is null)
+            foreach (var view in rebuilt.Select(k => targetModules[k]).Where(m => !droppedViews.Contains(m)))
+                warnings.Add($"{view.Schema}.{view.Name}: it is dropped and created again, and its indexes, permissions and comments could not be read. Add them back by hand.");
 
         // Views go away before anything else, the ones that read others first.
         var viewsToDrop = droppedViews.Concat(rebuilt.Select(k => targetModules[k]).Where(m => !droppedViews.Contains(m))).ToList();

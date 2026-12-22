@@ -63,9 +63,6 @@ public static class ShortcutCatalog
         return list;
     }
 
-    /// <summary>The keys of a changeable command as the palette shows them next to it.</summary>
-    public static string? KeysFor(string id) => Keymap.Display(id);
-
     /// <summary>Areas in sheet order, each with the shortcuts that match <paramref name="filter"/> (keys or text).</summary>
     public static IReadOnlyList<ShortcutGroup> Grouped(string? filter) => Grouped(All, filter);
 

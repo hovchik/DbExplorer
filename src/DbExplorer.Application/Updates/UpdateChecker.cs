@@ -32,9 +32,6 @@ public sealed class GitHubReleaseSource(HttpClient http, string currentVersion, 
 {
     public const string DefaultRepository = "hovchik/DbExplorer";
 
-    /// <summary>The page users land on when the update check can't pick a release (it lists all of them).</summary>
-    public static string ReleasesPage(string repository = DefaultRepository) => $"https://github.com/{repository}/releases";
-
     public async Task<IReadOnlyList<ReleaseInfo>> GetReleasesAsync(CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repository}/releases?per_page=30");

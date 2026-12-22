@@ -11,7 +11,6 @@ namespace DbExplorer.Desktop.ViewModels;
 public partial class GetDataViewModel : ViewModelBase
 {
     private const string SqlServerProviderKey = "SqlServer";
-    private const string PostgresProviderKey = "Postgres";
 
     [ObservableProperty] private string _title = "";
     [ObservableProperty] private decimal _limit = 200;

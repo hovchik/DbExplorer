@@ -39,8 +39,6 @@ public readonly record struct KeyChord(KeyMods Mods, string Key)
     public bool Alt => Mods.HasFlag(KeyMods.Alt);
     public bool Shift => Mods.HasFlag(KeyMods.Shift);
 
-    public bool IsFunctionKey => Key.Length >= 2 && Key[0] == 'F' && int.TryParse(Key.AsSpan(1), out var n) && n is >= 1 and <= 24;
-
     /// <summary>A key that types a character when pressed alone or with Shift (letters, digits, punctuation, Space).</summary>
     public bool IsTypingKey => Key.Length == 1 || Key == "Space";
 

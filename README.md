@@ -107,7 +107,7 @@ touch it; delete the folder to reset the app or remove everything it saved.
 | `ssh-known-hosts.json` | Pinned SSH host keys |
 | `settings.json` | Everything in Preferences (theme, editor, new tab defaults, notifications, start-up, experiments), plus navigator width and recent palette commands |
 | `assistant.json` | AI assistant key (DPAPI-encrypted) and model |
-| `query-tabs.json`, `scripts.json`, `script-history.json`, `snippets.json` | Open Query tabs (of the first window only; a second one starts empty and warns before it closes with unsaved text), saved scripts, run history, snippets |
+| `query-tabs.json`, `script-history.json`, `snippets.json` | Open Query tabs (of the first window only; a second one starts empty and warns before it closes with unsaved text), run history, snippets |
 | `team-sync.json` | The team folder and what you have already seen from it |
 | `er-model.dbxmodel` | The ER model tab's autosave |
 | `cache/` | Metadata snapshots (SQLite), schema history and accepted inferred relationships per connection |

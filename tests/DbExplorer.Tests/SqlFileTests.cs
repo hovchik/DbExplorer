@@ -163,6 +163,8 @@ public class SqlFileTests : IDisposable
         thread.Start();
         thread.Join();
         Assert.False(secondIsPrimary);
+        Assert.True(second.AnotherIsRunning); // what keeps it from writing the first window's tabs
+        Assert.False(first.AnotherIsRunning);
         Assert.True(await second.TrySendAsync([PathOf("x.sql"), PathOf("y y.sql")], TimeSpan.FromSeconds(5)));
         var paths = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal([PathOf("x.sql"), PathOf("y y.sql")], paths);
@@ -263,10 +265,31 @@ public class SqlFileTests : IDisposable
         tab.Sql = "SELECT 'second'";
         await second.SaveTabsAsync();
 
+        // Its text survives a crash in the local history.
+        var history = await provider2.GetRequiredService<LocalHistoryStore>().LoadAsync(LocalHistoryStore.KeyFor(tab.Id, null));
+        Assert.Equal("SELECT 'second'", Assert.Single(history!.Versions).Text);
+
         Assert.Equal("SELECT 'first'", Assert.Single(await provider.GetRequiredService<ScriptStore>().LoadTabsAsync()).Sql);
         var main = provider2.GetRequiredService<MainWindowViewModel>();
         Assert.Contains("the query text is lost", Assert.Single(main.DescribeUnsavedWork(LeaveReason.Quit)));
         Assert.Empty(provider.GetRequiredService<MainWindowViewModel>().DescribeUnsavedWork(LeaveReason.Quit));
+    }
+
+    [AvaloniaFact]
+    public async Task A_second_window_reports_an_autosave_that_failed_so_it_is_tried_again()
+    {
+        var (provider, second) = Workspace();
+        await using var _ = provider;
+        second.KeepsTabs = false;
+        second.Documents[0].Sql = "SELECT 'second'";
+        var folder = provider.GetRequiredService<LocalHistoryStore>().Folder;
+        Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
+        await File.WriteAllTextAsync(folder, "in the way"); // a file where the folder belongs: nothing can be written
+
+        Assert.False(await second.SaveTabsAsync());
+
+        File.Delete(folder);
+        Assert.True(await second.SaveTabsAsync());
     }
 
     [AvaloniaFact]

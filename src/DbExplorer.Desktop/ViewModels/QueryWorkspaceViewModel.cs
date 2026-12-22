@@ -641,15 +641,18 @@ public partial class QueryWorkspaceViewModel : ViewModelBase, ISessionAware
     }
 
     /// <summary>Keeps the tab's current text in its local history (best-effort, never an error dialog).</summary>
-    public async Task RecordAsync(QueryViewModel doc, LocalHistoryReason reason)
+    /// <returns>False when the history could not be written.</returns>
+    public async Task<bool> RecordAsync(QueryViewModel doc, LocalHistoryReason reason)
     {
         try
         {
             await _localHistory.RecordAsync(LocalHistoryStore.KeyFor(doc.Id, doc.FilePath), doc.Title, doc.FilePath, doc.Sql, reason);
+            return true;
         }
         catch
         {
             // The local history is a safety net; failing to write it must not get in the way of running or saving.
+            return false;
         }
     }
 
@@ -907,10 +910,17 @@ public partial class QueryWorkspaceViewModel : ViewModelBase, ISessionAware
         return state;
     }
 
-    /// <returns>False when the tab list could not be written.</returns>
+    /// <returns>False when the tab list (in a second window, the local history) could not be written.</returns>
     public async Task<bool> SaveTabsAsync()
     {
-        if (!KeepsTabs) return true;
+        if (!KeepsTabs)
+        {
+            // Without a tab list, a crash would lose the text.
+            var saved = true;
+            foreach (var doc in Documents.Where(d => d.FilePath is null || d.IsDirty).ToList())
+                saved &= await RecordAsync(doc, LocalHistoryReason.Autosaved);
+            return saved;
+        }
         try
         {
             await _scripts.SaveTabsAsync(Documents.Select(StateOf));

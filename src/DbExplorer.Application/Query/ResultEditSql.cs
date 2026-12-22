@@ -19,8 +19,12 @@ public sealed record ResultUpdate(string Sql, DbObject Table, IReadOnlyList<obje
     public ResultChangeKind Kind { get; init; } = ResultChangeKind.Update;
 
     /// <summary>For an INSERT: per column the statement returns (the row as stored, with defaults and generated keys), the
-    /// result columns that show it. Empty when the stored row cannot be read back.</summary>
+    /// result columns that show it; for an UPDATE the same for <see cref="ReadBack"/>. Empty when nothing is read back.</summary>
     public IReadOnlyList<IReadOnlyList<int>> ReturnedColumns { get; init; } = [];
+
+    /// <summary>For an UPDATE: the SELECT of the changed columns as stored, since the column's type or a trigger may have
+    /// changed the values. Null when the row has no key value afterwards.</summary>
+    public string? ReadBack { get; init; }
 }
 
 /// <summary>
@@ -45,11 +49,32 @@ public static class ResultEditSql
                              : throw new InvalidOperationException($"Result column {kv.Key + 1} cannot be edited.")))
             {
                 var table = source.Tables[group.Key];
-                var sets = group
+                var name = TableName(table.Table, source.Database, dialect, quote);
+                var changed = group
                     .GroupBy(kv => source.Columns[kv.Key]!.Column.Name, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => $"{quote(g.Key)} = {Literal(g.Last().Value, dialect)}");
-                var sql = $"UPDATE {TableName(table.Table, source.Database, dialect, quote)} SET {string.Join(", ", sets)} WHERE {KeyCondition(table, row.OriginalValues, dialect, quote)}{UnchangedCondition(source, group.Select(kv => kv.Key), row.OriginalValues, dialect, quote)};";
-                updates.Add(new ResultUpdate(sql, table.Table, row.OriginalValues));
+                    .Select(g => (Column: g.Key, g.Last().Value))
+                    .ToList();
+                var sets = changed.Select(c => $"{quote(c.Column)} = {Literal(c.Value, dialect)}");
+                var sql = $"UPDATE {name} SET {string.Join(", ", sets)} WHERE {KeyCondition(table, row.OriginalValues, dialect, quote)}{UnchangedCondition(source, group.Select(kv => kv.Key), row.OriginalValues, dialect, quote)};";
+
+                // The row's key after the update, to read it back by.
+                var stored = row.OriginalValues.ToArray();
+                foreach (var key in table.Key)
+                    foreach (var c in changed.Where(c => string.Equals(c.Column, key.Column.Name, StringComparison.OrdinalIgnoreCase)))
+                        stored[key.ResultColumn] = c.Value;
+                var readBack = table.Key.All(k => stored[k.ResultColumn] is not (null or DBNull));
+                updates.Add(new ResultUpdate(sql, table.Table, row.OriginalValues)
+                {
+                    ReadBack = readBack
+                        ? $"SELECT {string.Join(", ", changed.Select(c => quote(c.Column)))} FROM {name} WHERE {KeyCondition(table, stored, dialect, quote)};"
+                        : null,
+                    ReturnedColumns = readBack
+                        ? changed.Select(c => (IReadOnlyList<int>)Enumerable.Range(0, source.Columns.Count)
+                            .Where(i => source.Columns[i] is { } shown && shown.Table == group.Key &&
+                                        string.Equals(shown.Column.Name, c.Column, StringComparison.OrdinalIgnoreCase))
+                            .ToList()).ToList()
+                        : []
+                });
             }
         }
         return updates;

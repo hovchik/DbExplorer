@@ -20,7 +20,7 @@ public static class AtomicFile
                 fs.Write(Encoding.UTF8.GetBytes(contents));
                 fs.Flush(flushToDisk: true); // before the move, or a power cut can leave the new name on an empty file
             }
-            File.Move(tmp, path, overwrite: true);
+            Replace(tmp, path);
         }
         catch
         {
@@ -39,7 +39,7 @@ public static class AtomicFile
                 await JsonSerializer.SerializeAsync(fs, value, options, ct);
                 fs.Flush(flushToDisk: true);
             }
-            File.Move(tmp, path, overwrite: true);
+            Replace(tmp, path);
         }
         catch
         {
@@ -55,6 +55,24 @@ public static class AtomicFile
         var backup = $"{path}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}";
         File.Move(path, backup, overwrite: true);
         return backup;
+    }
+
+    /// <summary>Windows refuses to replace a file that another program (a virus scanner, the search index) has open, which
+    /// lasts a moment right after a write: tries again for about 0.6 s before giving up.</summary>
+    private static void Replace(string tmp, string path)
+    {
+        for (var wait = 10; ; wait *= 2)
+        {
+            try
+            {
+                File.Move(tmp, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && wait <= 320)
+            {
+                Thread.Sleep(wait);
+            }
+        }
     }
 
     private static string TempPath(string path) => $"{path}.{Guid.NewGuid():N}.tmp";

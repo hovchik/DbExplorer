@@ -133,6 +133,32 @@ public sealed class PostgresBackupIntegrationTests : IAsyncLifetime
         Assert.Equal(0L, await ScalarAsync(Copy, "SELECT count(*) FROM extra"));
     }
 
+    /// <summary>As for a server older than the tools, whatever this one is: pg_restore 17+ writes a script for psql.</summary>
+    [SkippableFact]
+    public async Task An_archive_restores_through_a_script_and_a_failure_changes_nothing()
+    {
+        await SupportOrSkipAsync();
+        var (dump, _) = await PostgresBackup.FindAsync(null, default);
+        Skip.If(dump!.Version.Major < 17, "pg_restore is older than 17");
+        var file = Path.Combine(_folder, "shop.dump");
+        await _provider!.BackupAsync(new BackupRequest { Database = Source, Path = file, Format = BackupFormat.Custom }, null, new Lines());
+        var old = new Version(16, 0);
+        var restore = new RestoreRequest { Path = file, Database = Copy, CreateDatabase = true };
+
+        await PostgresBackup.RestoreAsync(Profile(Source), old, restore, null, new Lines(), default);
+        Assert.Equal(500L, await ScalarAsync(Copy, "SELECT count(*) FROM orders"));
+
+        await ScalarAsync(Copy, "DELETE FROM orders WHERE id > 10");
+        await PostgresBackup.RestoreAsync(Profile(Source), old, restore with { CreateDatabase = false }, null, new Lines(), default);
+        Assert.Equal(500L, await ScalarAsync(Copy, "SELECT count(*) FROM orders"));
+
+        // A view the backup does not know stops the DROP TABLE part-way: everything is rolled back.
+        await ScalarAsync(Copy, "DELETE FROM orders WHERE id > 10; CREATE VIEW v AS SELECT * FROM orders");
+        await Assert.ThrowsAsync<BackupException>(() =>
+            PostgresBackup.RestoreAsync(Profile(Source), old, restore with { CreateDatabase = false }, null, new Lines(), default));
+        Assert.Equal(10L, await ScalarAsync(Copy, "SELECT count(*) FROM orders"));
+    }
+
     [SkippableFact]
     public async Task A_plain_script_backs_up_schema_only_and_restores_with_psql()
     {

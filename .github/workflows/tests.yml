@@ -32,8 +32,8 @@ jobs:
         run: dotnet test -c Release --no-build --logger "console;verbosity=minimal"
 
   databases:
-    # Not -latest: the PostgreSQL and MySQL images below match the pg_dump and mysqldump of this runner version.
-    runs-on: ubuntu-24.04
+    # Its PostgreSQL tools are newer than the server below, so the backup tests cover restoring into an older server.
+    runs-on: ubuntu-26.04
     # Throwaway servers that live as long as the job; the password protects nothing.
     env:
       DBEXPLORER_TEST_PG: localhost;5432;postgres;Dbx-test-1234

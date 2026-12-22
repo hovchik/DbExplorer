@@ -66,11 +66,11 @@ public sealed class PostgresProvider : IDatabaseProvider, IRoutineDebugProvider,
     public Task<BackupFileInfo> InspectBackupAsync(string path, string? toolFolder, CancellationToken ct = default) =>
         PostgresBackup.InspectAsync(path, toolFolder, ct);
 
-    public Task<string> DescribeRestoreAsync(RestoreRequest request, string? toolFolder, CancellationToken ct = default) =>
-        PostgresBackup.DescribeRestoreAsync(_profile, request, toolFolder, ct);
+    public async Task<string> DescribeRestoreAsync(RestoreRequest request, string? toolFolder, CancellationToken ct = default) =>
+        await PostgresBackup.DescribeRestoreAsync(_profile, await ServerVersionAsync(ct), request, toolFolder, ct);
 
-    public Task RestoreAsync(RestoreRequest request, string? toolFolder, IProgress<BackupProgress> progress, CancellationToken ct = default) =>
-        PostgresBackup.RestoreAsync(_profile, request, toolFolder, progress, ct);
+    public async Task RestoreAsync(RestoreRequest request, string? toolFolder, IProgress<BackupProgress> progress, CancellationToken ct = default) =>
+        await PostgresBackup.RestoreAsync(_profile, await ServerVersionAsync(ct), request, toolFolder, progress, ct);
 
     public async Task<string> GetServerVersionAsync(CancellationToken ct = default) =>
         await ScalarAsync<string>(PostgresQueries.ServerVersion, null, ct) ?? "";

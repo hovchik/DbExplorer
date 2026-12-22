@@ -184,10 +184,12 @@ public sealed class SqlCompletionEngine
     private const string Ident = @"(?:\[[^\]]+\]|""[^""]+""|[A-Za-z_][\w$#@]*)";
 
 
+    // Not RegexOptions.Compiled here and in TableReference: its JIT runs inside the first match and counts against the
+    // timeout, so on a busy machine the first completion failed on even a tiny statement.
     /// <summary>WITH name [(columns)] AS ( … ) and , name AS ( … ).</summary>
     private static readonly Regex CteDefinition = new(
         $@"(?:\bWITH\b(?:\s+RECURSIVE\b)?|\)\s*,)\s*(?<name>{Ident})\s*(?:\((?<cols>[^)]*)\))?\s+AS\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
     /// <summary>Words that must be quoted when used as identifiers (keywords only, not function names).</summary>
     private static readonly IReadOnlySet<string> ReservedWords = Keywords.SelectMany(k => k.Split(' '))
@@ -199,8 +201,8 @@ public sealed class SqlCompletionEngine
     /// and swallow the real FROM clause.</summary>
     private static readonly Regex TableReference = new(
         $@"(?:\b(?:FROM|JOIN|UPDATE|INTO|APPLY)\b|,)\s*(?<name>{Ident}(?:\s*\.\s*{Ident}){{0,2}})" +
-        $@"(?:\s+(?:AS\s+)?(?!(?:{string.Join("|", NotAnAlias.Concat(ReservedWords).Distinct(StringComparer.OrdinalIgnoreCase).Select(Regex.Escape))})\b)(?<alias>{Ident}))?",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+        $@"(?:(?>\s+)(?:AS\s+)?(?!(?:{string.Join("|", NotAnAlias.Concat(ReservedWords).Distinct(StringComparer.OrdinalIgnoreCase).Select(Regex.Escape))})\b)(?<alias>{Ident}))?",
+        RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
     private static readonly Regex SimpleIdentifier = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 

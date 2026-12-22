@@ -52,6 +52,13 @@ public class SqlCompletionEngineTests
     }
 
     [Fact]
+    public void A_huge_comment_after_a_table_does_not_time_out()
+    {
+        var refs = _engine.ParseReferences($"SELECT * FROM dbo.Customers /*{new string('x', 400_000)}*/ WHERE 1 = 1");
+        Assert.Null(Assert.Single(refs).Alias);
+    }
+
+    [Fact]
     public void Schema_dot_lists_objects_in_that_schema()
     {
         var result = CompleteAtEnd("SELECT * FROM sales.");

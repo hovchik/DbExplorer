@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
 using System.Text.RegularExpressions;
 
 namespace DbExplorer.Core.Backup;
@@ -251,6 +252,7 @@ public static partial class ClientTools
         var part = $"{path}.{Guid.NewGuid():N}.part";
         try
         {
+            if (File.Exists(path)) CreateWithAccessOf(path, part);
             await write(part);
         }
         catch
@@ -266,6 +268,24 @@ public static partial class ClientTools
         {
             throw new BackupException($"The backup is finished, but {path} could not be replaced ({ex.Message}). It was kept as {part}.", inner: ex);
         }
+    }
+
+    /// <summary>An empty file that only those who can read <paramref name="path"/> can read: the tools write into an existing
+    /// file, so a private backup's replacement is never open to others, not even while it is written.</summary>
+    private static void CreateWithAccessOf(string path, string part)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            var mode = File.GetUnixFileMode(path);
+            using (new FileStream(part, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = mode })) { }
+            File.SetUnixFileMode(part, mode); // the umask may have taken some of it away
+            return;
+        }
+        var access = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
+        if (!access.AreAccessRulesProtected) return; // the folder's rules, which the new file gets as well
+        File.Create(part).Dispose();
+        access.SetAccessRuleProtection(isProtected: true, preserveInheritance: true); // marks the rules as changed, or they are not saved
+        new FileInfo(part).SetAccessControl(access);
     }
 
     public sealed class PrivateFile : IDisposable

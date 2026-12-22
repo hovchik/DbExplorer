@@ -11,14 +11,17 @@ namespace DbExplorer.Application.Connections;
 /// </summary>
 public static class ReadOnlyGuard
 {
+    // Not RegexOptions.Compiled: compiling runs inside the first match and counts against the timeout, so on a busy
+    // machine the first script failed.
     private static readonly Regex WriteKeyword = new(
         @"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|MERGE|EXEC|EXECUTE|CALL|GRANT|REVOKE|DENY|INTO|BACKUP|RESTORE|DBCC|KILL|VACUUM|REINDEX|CLUSTER|COPY|LOCK|REFRESH|COMMENT|SECURITY|LABEL|IMPORT|BULK|" +
         @"UPDATETEXT|WRITETEXT|SHUTDOWN|RECONFIGURE|SETUSER|SP_EXECUTESQL|" +
         // Runs its text on another server, whatever that text does.
         @"OPENQUERY|OPENROWSET)\b" +
         // Phrases whose words alone are ordinary names: ENABLE / DISABLE TRIGGER, MySQL's RENAME TABLE and SET GLOBAL.
-        @"|\b(ENABLE|DISABLE)\s+TRIGGER\b|\bRENAME\s+(TABLE|USER)\b|\bSET\s+([^;]*?,\s*)?(@@)?(GLOBAL|PERSIST|PERSIST_ONLY|PASSWORD)\b",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(2));
+        // Each SET is searched only up to the next one, or many of them without semicolons take quadratic time.
+        @"|\b(ENABLE|DISABLE)\s+TRIGGER\b|\bRENAME\s+(TABLE|USER)\b|\bSET(?>\s+)((?:(?!\bSET\s)[^;])*?,\s*)?(@@)?(GLOBAL|PERSIST|PERSIST_ONLY|PASSWORD)\b",
+        RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
 
     /// <summary>
     /// Words a statement that does not write may start with. Anything else at the start of a statement — a procedure name

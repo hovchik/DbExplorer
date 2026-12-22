@@ -17,7 +17,7 @@ public sealed record SecurityScript(string Display, string Executable, int State
 public static class SecurityScriptBuilder
 {
     /// <summary>Permission names go into the script unquoted, so only letters and single spaces are accepted.</summary>
-    private static readonly Regex PermissionName = new(@"^[A-Za-z]+( [A-Za-z]+)*$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    private static readonly Regex PermissionName = new(@"^[A-Za-z]+( [A-Za-z]+)*$", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     /// <summary>Permissions offered when granting, by engine and securable.</summary>
     public static IReadOnlyList<string> PermissionsFor(string providerKey, SecurableKind kind) => providerKey == SqlDialect.SqlServerKey

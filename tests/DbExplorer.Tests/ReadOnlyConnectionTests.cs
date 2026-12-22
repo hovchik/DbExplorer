@@ -76,6 +76,7 @@ public class ReadOnlyConnectionTests
     [InlineData("SET GLOBAL max_connections = 10")]
     [InlineData("SET @@GLOBAL.max_connections = 10")]
     [InlineData("SET @a = 1, GLOBAL max_connections = 10")]
+    [InlineData("SET @a = 1 SET @b = 2,\n @@GLOBAL.max_connections = 10")]
     [InlineData("LOAD DATA INFILE 'x' INTO TABLE t")]
     public void Procedure_calls_and_admin_statements_count_as_writes(string sql) =>
         Assert.All(Enum.GetValues<SqlDialect>(), d => Assert.True(ReadOnlyGuard.MayWrite(sql, d)));
@@ -93,6 +94,12 @@ public class ReadOnlyConnectionTests
     [InlineData("USE shop; SELECT * FROM dbo.Orders")]
     public void Reads_and_session_settings_do_not(string sql) =>
         Assert.All(Enum.GetValues<SqlDialect>(), d => Assert.False(ReadOnlyGuard.MayWrite(sql, d)));
+
+    [Theory]
+    [InlineData("SET @total = @total + 1, @x = 2\n", 400_000)]
+    [InlineData(" ", 400_000)]
+    public void Long_scripts_without_semicolons_are_checked_in_time(string repeated, int length) =>
+        Assert.False(ReadOnlyGuard.MayWrite("SET " + string.Concat(Enumerable.Repeat(repeated, length / repeated.Length)) + "@y = 1", SqlDialect.SqlServer));
 
     [Fact]
     public void Refusal_names_the_connection_and_how_to_allow_writes()

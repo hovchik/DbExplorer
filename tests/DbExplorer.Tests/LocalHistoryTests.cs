@@ -58,6 +58,21 @@ public sealed class LocalHistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Running_the_autosaved_text_keeps_it_when_a_later_autosave_comes()
+    {
+        var store = Store();
+        var key = LocalHistoryStore.KeyFor(Guid.NewGuid(), null);
+        await store.RecordAsync(key, "t", null, "select 1", LocalHistoryReason.Autosaved);
+        Tick();
+        await store.RecordAsync(key, "t", null, "select 1", LocalHistoryReason.Run);
+        Tick();
+        await store.RecordAsync(key, "t", null, "select 12", LocalHistoryReason.Autosaved);
+
+        Assert.Equal([("select 12", LocalHistoryReason.Autosaved), ("select 1", LocalHistoryReason.Run)],
+            (await store.LoadAsync(key))!.Versions.Select(v => (v.Text, v.Reason)));
+    }
+
+    [Fact]
     public async Task Blank_and_huge_texts_are_not_kept()
     {
         var store = Store();

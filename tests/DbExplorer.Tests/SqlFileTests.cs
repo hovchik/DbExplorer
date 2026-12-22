@@ -276,6 +276,23 @@ public class SqlFileTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_second_window_reports_an_autosave_that_failed_so_it_is_tried_again()
+    {
+        var (provider, second) = Workspace();
+        await using var _ = provider;
+        second.KeepsTabs = false;
+        second.Documents[0].Sql = "SELECT 'second'";
+        var folder = provider.GetRequiredService<LocalHistoryStore>().Folder;
+        Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
+        await File.WriteAllTextAsync(folder, "in the way"); // a file where the folder belongs: nothing can be written
+
+        Assert.False(await second.SaveTabsAsync());
+
+        File.Delete(folder);
+        Assert.True(await second.SaveTabsAsync());
+    }
+
+    [AvaloniaFact]
     public async Task Restored_tabs_keep_the_encoding_and_reload_files_changed_while_closed()
     {
         var path = PathOf("nightly.sql");

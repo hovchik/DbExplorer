@@ -102,7 +102,16 @@ public sealed class LocalHistoryStore(AppPaths paths)
             var doc = await ReadAsync(key, ct) ?? new LocalHistoryDocument { Key = key };
             doc.Title = title;
             doc.FilePath = filePath;
-            if (doc.Versions.Count > 0 && doc.Versions[0].Text == text) return false;
+            if (doc.Versions.Count > 0 && doc.Versions[0].Text == text)
+            {
+                // Autosaved text that is now run or saved becomes that version, so the next autosave does not replace it.
+                if (doc.Versions[0].Reason == LocalHistoryReason.Autosaved && reason != LocalHistoryReason.Autosaved)
+                {
+                    doc.Versions[0].Reason = reason;
+                    await WriteAsync(doc, ct);
+                }
+                return false;
+            }
             // One autosave replaces the last, so typing does not push the runs and saves out.
             if (reason == LocalHistoryReason.Autosaved && doc.Versions is [{ Reason: LocalHistoryReason.Autosaved }, ..]) doc.Versions.RemoveAt(0);
             doc.Versions.Insert(0, new LocalHistoryVersion { At = Now(), Reason = reason, Text = text, Title = title });

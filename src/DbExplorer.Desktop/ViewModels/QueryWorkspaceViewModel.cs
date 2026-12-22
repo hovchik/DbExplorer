@@ -102,6 +102,10 @@ public partial class QueryWorkspaceViewModel : ViewModelBase, ISessionAware
         _autosave.Start();
     }
 
+    /// <summary>False in a second window: the first one owns the saved tab list, and two windows writing it would each
+    /// drop the other's tabs. Such a window starts empty and lists its unsaved tabs before it closes.</summary>
+    public bool KeepsTabs { get; set; } = true;
+
     private readonly Avalonia.Threading.DispatcherTimer _autosave;
     private string _lastSaved = "";
 
@@ -618,6 +622,7 @@ public partial class QueryWorkspaceViewModel : ViewModelBase, ISessionAware
     private async Task ClosedTabsChangedAsync()
     {
         RecentlyClosed = _closed.Items.Select(c => new ClosedTabItem(c)).ToList();
+        if (!KeepsTabs) return;
         try
         {
             await _scripts.SaveClosedTabsAsync(_closed.Items);
@@ -845,6 +850,7 @@ public partial class QueryWorkspaceViewModel : ViewModelBase, ISessionAware
         {
             // A damaged list only loses the reopen entries.
         }
+        if (!KeepsTabs) return;
         try
         {
             var tabs = await _scripts.LoadTabsAsync();
@@ -904,6 +910,7 @@ public partial class QueryWorkspaceViewModel : ViewModelBase, ISessionAware
     /// <returns>False when the tab list could not be written.</returns>
     public async Task<bool> SaveTabsAsync()
     {
+        if (!KeepsTabs) return true;
         try
         {
             await _scripts.SaveTabsAsync(Documents.Select(StateOf));

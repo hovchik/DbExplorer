@@ -1104,13 +1104,14 @@ public partial class MainWindowViewModel : ViewModelBase
     /// active one. Without, everything open (quitting).</summary>
     public IReadOnlyList<string> DescribeUnsavedWork(LeaveReason reason, DatabaseSession? session = null)
     {
-        if (Session is null && _open.Count == 0) return [];
-        var mainTabs = session is null || ReferenceEquals(session, Session);
+        if (Session is null && _open.Count == 0 && Query.KeepsTabs) return [];
+        var mainTabs = session is null ? Session is not null || _open.Count > 0 : ReferenceEquals(session, Session);
         var state = new UnsavedWorkState
         {
             QueryTabs = Query.Documents
                 .Where(d => session is null || ReferenceEquals(d.AttachedSession, session))
-                .Select(d => new QueryTabWork(d.Title, d.HasOpenTransaction, ResultEditing.HasEdits(d.ResultSets), d.IsRunning))
+                .Select(d => new QueryTabWork(d.Title, d.HasOpenTransaction, ResultEditing.HasEdits(d.ResultSets), d.IsRunning,
+                    TextLost: !Query.KeepsTabs && !string.IsNullOrWhiteSpace(d.Sql) && (d.FilePath is null || d.IsDirty)))
                 .ToList(),
             SecurityPending = mainTabs ? Security.Pending.Count : 0,
             TableDesign = mainTabs ? TableDesigner.UnsavedDesign : null,
@@ -1126,7 +1127,7 @@ public partial class MainWindowViewModel : ViewModelBase
         if (reason == LeaveReason.Quit && QuitConfirmed) return true;
         var lines = DescribeUnsavedWork(reason);
         var names = string.Join(", ", _open.All.Append(Session).OfType<DatabaseSession>().Distinct().Select(s => s.Profile.DisplayName));
-        if (lines.Count > 0 && names.Length > 0 &&
+        if (lines.Count > 0 &&
             !await _dialogs.ConfirmAsync(UnsavedWork.Message(reason, names, lines), UnsavedWork.ConfirmText(reason)))
             return false;
         if (reason == LeaveReason.Quit) QuitConfirmed = true;
@@ -1219,7 +1220,8 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private static string BuildStatus(DatabaseSession s) =>
         $"{s.Profile}{(s.Tunnel is { } t ? $" via SSH {t.Server}" : "")} · {s.ServerVersion} · {s.Snapshot.Objects.Count:N0} objects, " +
-        $"{s.Snapshot.Columns.Count:N0} columns · metadata from {s.Snapshot.RefreshedAt:g}";
+        $"{s.Snapshot.Columns.Count:N0} columns · metadata from {s.Snapshot.RefreshedAt:g}" +
+        (s.Snapshot.SkippedDatabases is { Count: > 0 } skipped ? $" · ⚠ could not fully read {string.Join(", ", skipped)}" : "");
 
     private async Task SaveProfilesAsync()
     {

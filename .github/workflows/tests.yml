@@ -1,7 +1,7 @@
 name: Tests
 
-# Builds the solution and runs the unit tests on every pull request and push to master. The integration tests
-# against real servers skip here (they need DBEXPLORER_TEST_* variables; see the README).
+# On every pull request and push to master: all tests on Linux and Windows (integration tests skip there), then the
+# integration tests against real servers in containers. SSH tunnel, pg_cron and pldebugger tests skip: no such server here.
 on:
   push:
     branches: [master]
@@ -13,7 +13,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,3 +30,52 @@ jobs:
 
       - name: Test
         run: dotnet test -c Release --no-build --logger "console;verbosity=minimal"
+
+  databases:
+    runs-on: ubuntu-latest
+    # Throwaway servers that live as long as the job; the password protects nothing.
+    env:
+      DBEXPLORER_TEST_PG: localhost;5432;postgres;Dbx-test-1234
+      DBEXPLORER_TEST_MSSQL: localhost;1433;sa;Dbx-test-1234
+      DBEXPLORER_TEST_MYSQL: 127.0.0.1;3306;root;Dbx-test-1234
+      DBEXPLORER_TEST_MARIADB: 127.0.0.1;3307;root;Dbx-test-1234
+    services:
+      # PostgreSQL and MySQL match the pg_dump and mysqldump of the runner, which the backup tests use.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: Dbx-test-1234
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: Dbx-test-1234
+          MSSQL_AGENT_ENABLED: 'true'
+        ports: ['1433:1433']
+        options: --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Dbx-test-1234 -Q 'SELECT 1'" --health-interval 5s --health-retries 30
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: Dbx-test-1234
+        ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pDbx-test-1234" --health-interval 5s --health-retries 30
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: Dbx-test-1234
+        ports: ['3307:3306']
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        run: dotnet build -c Release
+
+      - name: Test
+        run: dotnet test -c Release --no-build --logger "console;verbosity=minimal" --filter "FullyQualifiedName~Integration|FullyQualifiedName~ConnectionFailurePostgres"

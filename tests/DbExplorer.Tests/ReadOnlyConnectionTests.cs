@@ -16,6 +16,16 @@ public class ReadOnlyConnectionTests
     [InlineData("EXEC dbo.Cleanup", true)]
     [InlineData("truncate table t", true)]
     [InlineData("SELECT 'it''s' AS a; DELETE FROM t", true)]
+    [InlineData("SELECT [update], \"delete\" FROM t", false)]
+    [InlineData("SELECT [Customer's Name] FROM c\nDELETE FROM c", true)]
+    [InlineData("SELECT 1 AS [a--b] DELETE FROM t", true)]
+    [InlineData("SELECT 1 AS \"it's\" DELETE FROM t", true)]
+    [InlineData("SELECT 1 AS # DELETE FROM t", true)]
+    [InlineData("SELECT 1 AS\nDELIMITER DELETE\nFROM t", true)]
+    [InlineData("/*!50000 DELETE FROM t */", true)]
+    [InlineData("/*M! DELETE FROM t */", true)]
+    [InlineData("SELECT * FROM OPENQUERY(srv, 'DELETE FROM t')", true)]
+    [InlineData("SELECT * FROM OPENROWSET('MSOLEDBSQL', 'srv', 'DELETE FROM t')", true)]
     public void Writes_are_recognized_outside_comments_and_strings(string sql, bool writes) =>
         Assert.Equal(writes, ReadOnlyGuard.MayWrite(sql));
 

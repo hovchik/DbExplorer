@@ -29,9 +29,7 @@ public sealed class KnownHostsStore(AppPaths paths)
         {
             var all = Load();
             all[Key(key.Host, key.Port)] = new Entry { KeyType = key.KeyType, Fingerprint = key.Fingerprint, AcceptedAt = DateTimeOffset.Now };
-            var tmp = paths.KnownHostsFile + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(all, Json));
-            File.Move(tmp, paths.KnownHostsFile, overwrite: true);
+            AtomicFile.WriteAllText(paths.KnownHostsFile, JsonSerializer.Serialize(all, Json));
         }
     }
 

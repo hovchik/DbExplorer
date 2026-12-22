@@ -68,6 +68,33 @@ public class SchemaHistoryTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { /* best effort */ }
     }
 
+    [Fact]
+    public async Task A_database_that_could_not_be_read_does_not_look_dropped()
+    {
+        static MetadataSnapshot Server(string[] databases, params string[] skipped) => new()
+        {
+            Objects = databases.Select(d => new DbObject { Database = d, Schema = "dbo", Name = "T", Type = DbObjectType.Table }).ToList(),
+            Columns = [], Modules = [], ForeignKeys = [], Indexes = [], RefreshedAt = DateTimeOffset.Now, SkippedDatabases = skipped
+        };
+        var paths = new AppPaths(_root);
+        var store = new SchemaHistoryStore(paths);
+        var first = await store.RecordAsync("k", Server(["a", "b"]));
+
+        Assert.Null(await store.RecordAsync("k", Server(["a"], skipped: "b")));
+        var second = await store.RecordAsync("k", Server(["a", "c"], skipped: "b"));
+        Assert.Equal("c", Assert.Single(await store.CompareAsync("k", first!.Id, second!.Id)).Database);
+
+        // The cached copy still says so, and is read again at the next connect.
+        var cache = new MetadataCache(paths);
+        await cache.SaveAsync("k", Server(["a"], skipped: "b"));
+        var cached = await cache.TryLoadAsync("k");
+        Assert.Equal(["b"], cached!.SkippedDatabases);
+        Assert.True(cached.IsStale);
+
+        var third = await store.RecordAsync("k", Server(["a", "c"])); // really gone now
+        Assert.Equal(SchemaChangeKind.Removed, Assert.Single(await store.CompareAsync("k", second.Id, third!.Id)).Kind);
+    }
+
     private static MetadataSnapshot WithModule(string definition, DateTimeOffset at, bool extraTable = false)
     {
         var shop = TestSnapshots.Shop();

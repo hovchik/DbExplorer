@@ -151,7 +151,7 @@ public class ResultRowChangesTests
 
         Assert.Equal([ResultChangeKind.Delete, ResultChangeKind.Update, ResultChangeKind.Insert], changes.Select(c => c.Kind));
         Assert.Equal("DELETE FROM [dbo].[Customers] WHERE [CustomerId] = 1;", changes[0].Sql);
-        Assert.Equal("UPDATE [dbo].[Customers] SET [Email] = N'two@example.com' WHERE [CustomerId] = 2;", changes[1].Sql);
+        Assert.Equal("UPDATE [dbo].[Customers] SET [Email] = N'two@example.com' WHERE [CustomerId] = 2 AND [Email] IS NULL;", changes[1].Sql);
         Assert.StartsWith("INSERT INTO [dbo].[Customers] ([CustomerId], [Name]) VALUES (1, N'Reused key');", changes[2].Sql);
 
         var script = ResultEditSql.Script(changes);
@@ -165,6 +165,6 @@ public class ResultRowChangesTests
         var s = Resolve("SELECT o.OrderId, c.CustomerId, c.Name FROM sales.Orders o JOIN dbo.Customers c ON c.CustomerId = o.CustomerId",
             "OrderId", "CustomerId", "Name");
         var changes = ResultEditSql.BuildChanges(s, [], [new ResultRowEdit([1, 2, "x"], Values((2, "y")))], [], SqlDialect.SqlServer, Bracket);
-        Assert.Equal("UPDATE [dbo].[Customers] SET [Name] = N'y' WHERE [CustomerId] = 2;", Assert.Single(changes).Sql);
+        Assert.Equal("UPDATE [dbo].[Customers] SET [Name] = N'y' WHERE [CustomerId] = 2 AND [Name] = N'x';", Assert.Single(changes).Sql);
     }
 }

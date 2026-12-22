@@ -1,4 +1,3 @@
-using DbExplorer.Application.Api;
 using DbExplorer.Application.Assistant;
 using DbExplorer.Application.Compare;
 using DbExplorer.Application.Connections;
@@ -52,11 +51,6 @@ public static class DependencyInjection
         services.AddSingleton<MultiDatabaseQueryService>();
         services.AddSingleton<ObjectComparisonService>();
         services.AddSingleton<ObjectCopyService>();
-        services.AddSingleton<ApiCollectionImporter>();
-        services.AddSingleton<ApiCollectionStore>();
-        services.AddSingleton(sp => new ApiRequestRunner(
-            new HttpClient { Timeout = TimeSpan.FromSeconds(100) },
-            sp.GetRequiredService<ApiCollectionStore>()));
         services.AddSingleton<AssistantSettings>();
         services.AddSingleton<IAssistantModel>(sp => new ClaudeAssistantModel(sp.GetRequiredService<AssistantSettings>()));
         services.AddSingleton<SqlAssistant>();

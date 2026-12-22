@@ -183,7 +183,7 @@ public static class TableImport
         ImportPlan plan, IEnumerable<string[]> rows, long firstRowNumber, SqlDialect dialect, Func<string, string> quote, int maxRows = 5_000)
     {
         var sb = new StringBuilder();
-        foreach (var statement in Preamble(plan, dialect, quote)) sb.AppendLine(statement).AppendLine();
+        foreach (var statement in Preamble(plan, dialect, quote)) sb.Append(statement).Append('\n').Append('\n');
         var batch = new List<object?[]>();
         long number = firstRowNumber, written = 0;
         var batchSize = Math.Clamp(plan.BatchSize, 1, 1000);
@@ -192,23 +192,23 @@ public static class TableImport
             var (values, error) = Convert(row, plan.Columns, plan.Values, number++);
             if (error is not null)
             {
-                sb.AppendLine($"-- left out: {error.Text.Replace('\n', ' ')}");
+                sb.Append($"-- left out: {error.Text.Replace('\n', ' ')}").Append('\n');
                 continue;
             }
             if (written++ == maxRows)
             {
-                sb.AppendLine($"-- stopped after {maxRows:N0} rows; Import loads the whole file");
+                sb.Append($"-- stopped after {maxRows:N0} rows; Import loads the whole file").Append('\n');
                 break;
             }
             batch.Add(values);
             if (batch.Count == batchSize)
             {
-                sb.AppendLine(InsertStatement(plan, batch, dialect, quote)).AppendLine();
+                sb.Append(InsertStatement(plan, batch, dialect, quote)).Append('\n').Append('\n');
                 batch.Clear();
             }
         }
-        if (batch.Count > 0) sb.AppendLine(InsertStatement(plan, batch, dialect, quote)).AppendLine();
-        if (IdentityInsert(plan, dialect, quote, on: false) is { } off) sb.AppendLine(off);
+        if (batch.Count > 0) sb.Append(InsertStatement(plan, batch, dialect, quote)).Append('\n').Append('\n');
+        if (IdentityInsert(plan, dialect, quote, on: false) is { } off) sb.Append(off).Append('\n');
         return sb.ToString().TrimEnd() + "\n";
     }
 

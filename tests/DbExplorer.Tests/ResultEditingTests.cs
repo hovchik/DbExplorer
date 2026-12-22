@@ -1,5 +1,6 @@
 using System.Globalization;
 using DbExplorer.Application.Export;
+using DbExplorer.Application.Metadata;
 using DbExplorer.Application.Query;
 using DbExplorer.Core.Models;
 
@@ -144,8 +145,30 @@ public class ResultEditingTests
 
         Assert.Equal(2, updates.Count);
         Assert.Contains(updates, u => u.Sql ==
-            "UPDATE [sales].[Orders] SET [OrderDate] = CAST(N'2025-06-07' AS datetime2(7)), [OrderId] = 6 WHERE [OrderId] = 5;");
-        Assert.Contains(updates, u => u.Sql == "UPDATE [dbo].[Customers] SET [Name] = N'New ''name''' WHERE [CustomerId] = 9;");
+            "UPDATE [sales].[Orders] SET [OrderDate] = CAST(N'2025-06-07' AS datetime2(7)), [OrderId] = 6 WHERE [OrderId] = 5 AND [OrderDate] = CAST(N'2024-01-02 03:04:05.006' AS datetime2(7));");
+        Assert.Contains(updates, u => u.Sql == "UPDATE [dbo].[Customers] SET [Name] = N'New ''name''' WHERE [CustomerId] = 9 AND [Name] = N'O''Brien';");
+    }
+
+    [Theory]
+    [InlineData("float", 1.5, false)]
+    [InlineData("ntext", "a", false)]
+    [InlineData("xml", "<a/>", false)]
+    [InlineData("nvarchar", "a", true)]
+    [InlineData("int", 3, true)]
+    public void Updates_match_the_old_value_only_where_it_compares_exactly(string baseType, object old, bool matched)
+    {
+        var shop = TestSnapshots.Shop();
+        var snapshot = new MetadataSnapshot
+        {
+            Objects = shop.Objects, Modules = [], ForeignKeys = [], Indexes = shop.Indexes, RefreshedAt = shop.RefreshedAt,
+            Columns = shop.Columns.Select(c => c.Table == "Customers" && c.Name == "Name" ? c with { BaseType = baseType } : c).ToList()
+        };
+        var s = ResultSourceResolver.Resolve("SELECT CustomerId, Name FROM dbo.Customers", ["CustomerId", "Name"], snapshot, "SqlServer", null)!;
+
+        var update = Assert.Single(ResultEditSql.BuildUpdates(s,
+            [new ResultRowEdit([9, old], new Dictionary<int, object?> { [1] = null })], SqlDialect.SqlServer, Bracket));
+
+        Assert.Equal(matched, update.Sql.Contains(" AND [Name] = "));
     }
 
     [Fact]
@@ -164,7 +187,7 @@ public class ResultEditingTests
         var utc = new DateTime(2024, 5, 6, 7, 8, 9, DateTimeKind.Utc);
         var update = Assert.Single(ResultEditSql.BuildUpdates(s,
             [new ResultRowEdit([1, null], new Dictionary<int, object?> { [1] = utc })], SqlDialect.Postgres, DoubleQuote));
-        Assert.Equal("UPDATE \"sales\".\"Orders\" SET \"OrderDate\" = '2024-05-06 07:08:09+00' WHERE \"OrderId\" = 1;", update.Sql);
+        Assert.Equal("UPDATE \"sales\".\"Orders\" SET \"OrderDate\" = '2024-05-06 07:08:09+00' WHERE \"OrderId\" = 1 AND \"OrderDate\" IS NULL;", update.Sql);
 
         Assert.Equal("'01:02:03.0000000'", ResultEditSql.Literal(new TimeSpan(1, 2, 3), SqlDialect.Postgres));
         Assert.Equal("TRUE", ResultEditSql.Literal(true, SqlDialect.Postgres));

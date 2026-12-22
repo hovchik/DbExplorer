@@ -247,6 +247,29 @@ public class SqlFileTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task A_second_window_leaves_the_saved_tabs_alone_and_names_its_own_when_it_closes()
+    {
+        var (provider, first) = Workspace();
+        await using var _ = provider;
+        first.Documents[0].Sql = "SELECT 'first'";
+        Assert.True(await first.SaveTabsAsync());
+
+        var (provider2, second) = Workspace();
+        await using var __ = provider2;
+        second.KeepsTabs = false;
+        await second.RestoreTabsAsync();
+        var tab = Assert.Single(second.Documents);
+        Assert.True(string.IsNullOrEmpty(tab.Sql));
+        tab.Sql = "SELECT 'second'";
+        await second.SaveTabsAsync();
+
+        Assert.Equal("SELECT 'first'", Assert.Single(await provider.GetRequiredService<ScriptStore>().LoadTabsAsync()).Sql);
+        var main = provider2.GetRequiredService<MainWindowViewModel>();
+        Assert.Contains("the query text is lost", Assert.Single(main.DescribeUnsavedWork(LeaveReason.Quit)));
+        Assert.Empty(provider.GetRequiredService<MainWindowViewModel>().DescribeUnsavedWork(LeaveReason.Quit));
+    }
+
+    [AvaloniaFact]
     public async Task Restored_tabs_keep_the_encoding_and_reload_files_changed_while_closed()
     {
         var path = PathOf("nightly.sql");

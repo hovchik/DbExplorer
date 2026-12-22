@@ -56,18 +56,18 @@ public static class JobScriptBuilder
         }
 
         var sb = new StringBuilder();
-        sb.AppendLine("DECLARE @job_id uniqueidentifier;");
-        sb.AppendLine($"EXEC msdb.dbo.sp_add_job @job_name = {N(job.Name)}, @enabled = {Bit(job.Enabled)}" +
+        sb.Append("DECLARE @job_id uniqueidentifier;").Append('\n');
+        sb.Append($"EXEC msdb.dbo.sp_add_job @job_name = {N(job.Name)}, @enabled = {Bit(job.Enabled)}" +
                       (job.Description is { } d ? $", @description = {N(d)}" : "") +
                       (job.Category is { Length: > 0 } cat && cat != "[Uncategorized (Local)]" ? $", @category_name = {N(cat)}" : "") +
-                      ", @job_id = @job_id OUTPUT;");
+                      ", @job_id = @job_id OUTPUT;").Append('\n');
         foreach (var step in job.Steps)
-            sb.AppendLine($"EXEC msdb.dbo.sp_add_jobstep @job_id = @job_id, @step_name = {N(step.Name)}, @subsystem = {N(step.Subsystem)}" +
+            sb.Append($"EXEC msdb.dbo.sp_add_jobstep @job_id = @job_id, @step_name = {N(step.Name)}, @subsystem = {N(step.Subsystem)}" +
                           (step.Database is { Length: > 0 } db ? $", @database_name = {N(db)}" : "") +
                           $", @command = {N(step.Command)}, @on_success_action = {ActionCode(step.OnSuccess, 3, step == job.Steps[^1])}" +
-                          $", @on_fail_action = {ActionCode(step.OnFailure, 2, true)};");
-        foreach (var schedule in job.AgentSchedules) sb.AppendLine(AddSchedule("@job_id", schedule));
-        sb.AppendLine("EXEC msdb.dbo.sp_add_jobserver @job_id = @job_id, @server_name = N'(local)';");
+                          $", @on_fail_action = {ActionCode(step.OnFailure, 2, true)};").Append('\n');
+        foreach (var schedule in job.AgentSchedules) sb.Append(AddSchedule("@job_id", schedule)).Append('\n');
+        sb.Append("EXEC msdb.dbo.sp_add_jobserver @job_id = @job_id, @server_name = N'(local)';").Append('\n');
         return sb.ToString().TrimEnd();
     }
 
@@ -133,12 +133,12 @@ public static class JobScriptBuilder
         var sb = new StringBuilder();
         foreach (var step in job.Steps)
         {
-            sb.AppendLine($"-- Step {step.Id}: {step.Name}" + (step.Database is { Length: > 0 } db ? $" (in {db})" : "") +
-                          (step.IsTransactSql ? "" : $" · {step.Subsystem}, not T-SQL"));
-            if (step.Database is { Length: > 0 } use && step.IsTransactSql) sb.AppendLine($"USE {Bracket(use)};");
-            sb.AppendLine(step.IsTransactSql ? step.Command : "/*\n" + step.Command + "\n*/");
-            sb.AppendLine("GO");
-            sb.AppendLine();
+            sb.Append($"-- Step {step.Id}: {step.Name}" + (step.Database is { Length: > 0 } db ? $" (in {db})" : "") +
+                          (step.IsTransactSql ? "" : $" · {step.Subsystem}, not T-SQL")).Append('\n');
+            if (step.Database is { Length: > 0 } use && step.IsTransactSql) sb.Append($"USE {Bracket(use)};").Append('\n');
+            sb.Append(step.IsTransactSql ? step.Command : "/*\n" + step.Command + "\n*/").Append('\n');
+            sb.Append("GO").Append('\n');
+            sb.Append('\n');
         }
         return sb.ToString().TrimEnd();
     }
@@ -149,13 +149,13 @@ public static class JobScriptBuilder
     {
         var name = draft.Name.Trim();
         var sb = new StringBuilder();
-        sb.AppendLine("DECLARE @job_id uniqueidentifier;");
-        sb.AppendLine($"EXEC msdb.dbo.sp_add_job @job_name = {N(name)}, @enabled = {Bit(draft.Enabled)}" +
-                      (draft.Description is { Length: > 0 } d ? $", @description = {N(d)}" : "") + ", @job_id = @job_id OUTPUT;");
-        sb.AppendLine($"EXEC msdb.dbo.sp_add_jobstep @job_id = @job_id, @step_name = N'Run', @subsystem = N'TSQL', " +
-                      $"@database_name = {N(string.IsNullOrWhiteSpace(draft.Database) ? "master" : draft.Database!)}, @command = {N(draft.Command)};");
-        sb.AppendLine(AddSchedule("@job_id", JobScheduleText.ToAgent(draft.Schedule!, name, now.Date)));
-        sb.AppendLine("EXEC msdb.dbo.sp_add_jobserver @job_id = @job_id, @server_name = N'(local)';");
+        sb.Append("DECLARE @job_id uniqueidentifier;").Append('\n');
+        sb.Append($"EXEC msdb.dbo.sp_add_job @job_name = {N(name)}, @enabled = {Bit(draft.Enabled)}" +
+                      (draft.Description is { Length: > 0 } d ? $", @description = {N(d)}" : "") + ", @job_id = @job_id OUTPUT;").Append('\n');
+        sb.Append($"EXEC msdb.dbo.sp_add_jobstep @job_id = @job_id, @step_name = N'Run', @subsystem = N'TSQL', " +
+                      $"@database_name = {N(string.IsNullOrWhiteSpace(draft.Database) ? "master" : draft.Database!)}, @command = {N(draft.Command)};").Append('\n');
+        sb.Append(AddSchedule("@job_id", JobScheduleText.ToAgent(draft.Schedule!, name, now.Date))).Append('\n');
+        sb.Append("EXEC msdb.dbo.sp_add_jobserver @job_id = @job_id, @server_name = N'(local)';").Append('\n');
         return new JobScript(sb.ToString().TrimEnd(), null, true, $"Create job {name}");
     }
 

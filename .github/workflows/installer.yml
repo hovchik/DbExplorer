@@ -27,6 +27,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # Pull requests are tested by tests.yml; a release must not be built from code whose tests fail.
+      - name: Test
+        if: github.ref_type == 'tag'
+        run: dotnet test -c Release --logger "console;verbosity=minimal"
+
       - name: Install Inno Setup
         shell: pwsh
         run: |

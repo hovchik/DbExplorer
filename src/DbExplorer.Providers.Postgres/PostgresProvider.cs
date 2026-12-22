@@ -12,7 +12,7 @@ using NpgsqlTypes;
 
 namespace DbExplorer.Providers.Postgres;
 
-public sealed class PostgresProvider : IDatabaseProvider, IRoutineDebugProvider, IDatabaseBackupProvider
+public sealed class PostgresProvider : IDatabaseProvider, IRoutineDebugProvider, IDatabaseBackupProvider, IPartialCatalogProvider
 {
     private const int MetadataStatementTimeoutMs = 120_000;
     private const int MetadataLockTimeoutMs = 5000;
@@ -22,6 +22,7 @@ public sealed class PostgresProvider : IDatabaseProvider, IRoutineDebugProvider,
     private const int MaxParallelDatabases = 8;
 
     private readonly SemaphoreSlim _catalogGate = new(MaxParallelDatabases, MaxParallelDatabases);
+    private readonly SkippedCatalogReads _skipped = new();
     private readonly object _databasesLock = new();
     private Task<IReadOnlyList<string>>? _databases;
 
@@ -73,6 +74,8 @@ public sealed class PostgresProvider : IDatabaseProvider, IRoutineDebugProvider,
 
     public async Task<string> GetServerVersionAsync(CancellationToken ct = default) =>
         await ScalarAsync<string>(PostgresQueries.ServerVersion, null, ct) ?? "";
+
+    public IReadOnlyList<string> SkippedDatabases => _skipped.Databases;
 
     public Task<IReadOnlyList<DbObject>> GetObjectsAsync(CancellationToken ct = default) =>
         QueryAcrossDatabasesAsync<DbObject>(PostgresQueries.Objects, (o, db) => o with { Database = db }, ct);
@@ -965,6 +968,7 @@ public sealed class PostgresProvider : IDatabaseProvider, IRoutineDebugProvider,
 
         var databases = await GetDatabasesForCatalogAsync(ct).ConfigureAwait(false);
         var results = new System.Collections.Concurrent.ConcurrentBag<T>();
+        _skipped.Restart<T>();
 
         await Parallel.ForEachAsync(databases, new ParallelOptions
         {
@@ -979,7 +983,8 @@ public sealed class PostgresProvider : IDatabaseProvider, IRoutineDebugProvider,
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Inaccessible or unreadable database (permissions, offline, etc.): skip it.
+                // Inaccessible or unreadable database (permissions, offline, etc.): skip it, and say so.
+                _skipped.Add<T>(db);
             }
         }).ConfigureAwait(false);
 

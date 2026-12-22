@@ -30,7 +30,8 @@ public sealed record ResultUpdate(string Sql, DbObject Table, IReadOnlyList<obje
 public static class ResultEditSql
 {
     /// <summary>One UPDATE per edited row and table, setting the changed columns and matching the row by the key values it
-    /// was read with (so editing a key column works too).</summary>
+    /// was read with (so editing a key column works too) and by the old values of the changed columns, so a change someone
+    /// else made to them meanwhile is not overwritten: the statement then matches no row.</summary>
     /// <exception cref="InvalidOperationException">A cell is not editable or the row has no key value.</exception>
     public static IReadOnlyList<ResultUpdate> BuildUpdates(
         ResultSource source, IEnumerable<ResultRowEdit> rows, SqlDialect dialect, Func<string, string> quote)
@@ -47,7 +48,7 @@ public static class ResultEditSql
                 var sets = group
                     .GroupBy(kv => source.Columns[kv.Key]!.Column.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(g => $"{quote(g.Key)} = {Literal(g.Last().Value, dialect)}");
-                var sql = $"UPDATE {TableName(table.Table, source.Database, dialect, quote)} SET {string.Join(", ", sets)} WHERE {KeyCondition(table, row.OriginalValues, dialect, quote)};";
+                var sql = $"UPDATE {TableName(table.Table, source.Database, dialect, quote)} SET {string.Join(", ", sets)} WHERE {KeyCondition(table, row.OriginalValues, dialect, quote)}{UnchangedCondition(source, group.Select(kv => kv.Key), row.OriginalValues, dialect, quote)};";
                 updates.Add(new ResultUpdate(sql, table.Table, row.OriginalValues));
             }
         }
@@ -155,6 +156,34 @@ public static class ResultEditSql
                 throw new InvalidOperationException($"A row of {table.Table.FullName} has no value in its key column {k.Column.Name}.");
             return $"{quote(k.Column.Name)} = {Literal(value, dialect, k.Column.BaseType)}";
         }));
+
+    /// <summary>" AND col = value as read" for each edited column whose values compare exactly; key columns are matched already.</summary>
+    private static string UnchangedCondition(ResultSource source, IEnumerable<int> edited, IReadOnlyList<object?> originalValues,
+        SqlDialect dialect, Func<string, string> quote) =>
+        string.Concat(edited
+            .Select(i => (source.Columns[i]!.Column, Value: originalValues[i], source.Tables[source.Columns[i]!.Table].Key))
+            .Where(c => c.Key.All(k => !string.Equals(k.Column.Name, c.Column.Name, StringComparison.OrdinalIgnoreCase)))
+            .DistinctBy(c => c.Column.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(c => c.Value is null or DBNull || ComparesExactly(c.Value, c.Column.BaseType, dialect))
+            .Select(c => $" AND {quote(c.Column.Name)} " +
+                         (c.Value is null or DBNull ? "IS NULL" : "= " + Literal(c.Value, dialect, c.Column.BaseType))));
+
+    /// <summary>False where "column = literal" is an error or can miss the very value that was read: floating point, types
+    /// without an equality operator, and PostgreSQL's infinity (read as the smallest or largest date).
+    /// shortcut: a concurrent change to such a column is still overwritten, compare a row version if that matters.</summary>
+    private static bool ComparesExactly(object value, string baseType, SqlDialect dialect) =>
+        value is not (float or double) &&
+        !(value is bool && dialect == SqlDialect.MySql) && // tinyint(1): any number but 0 is read as true
+        !(value is DateTime d && (d == DateTime.MinValue || d == DateTime.MaxValue)) &&
+        baseType.ToLowerInvariant() switch
+        {
+            "json" or "xml" or "sql_variant" or "geometry" or "geography" => false,
+            "point" or "line" or "lseg" or "box" or "path" or "polygon" or "circle" => false,
+            ['_', ..] => false, // PostgreSQL arrays
+            "text" or "ntext" or "image" => dialect != SqlDialect.SqlServer,
+            "money" => dialect != SqlDialect.Postgres,
+            _ => true
+        };
 
     /// <summary>SELECT of the row(s) of the referenced table that <paramref name="row"/>'s foreign key values point to;
     /// null when a value is NULL (nothing referenced).</summary>
@@ -369,7 +398,7 @@ public static class ResultEditSql
     public static string Script(IEnumerable<ResultUpdate> updates)
     {
         var sb = new StringBuilder();
-        foreach (var u in updates) sb.AppendLine(u.Sql);
+        foreach (var u in updates) sb.Append(u.Sql).Append('\n');
         return sb.ToString();
     }
 }

@@ -170,6 +170,7 @@ public partial class App : Avalonia.Application
             }
         };
 
+        vm.Query.KeepsTabs = OpenChannel is not { AnotherIsRunning: true };
         vm.StartupFiles = StartupFiles;
         _ = vm.InitializeAsync();
         _ = vm.CheckForUpdatesAtStartAsync(TimeSpan.FromSeconds(5));

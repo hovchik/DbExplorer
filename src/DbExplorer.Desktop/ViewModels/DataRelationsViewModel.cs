@@ -236,6 +236,7 @@ public partial class DataRelationsViewModel : ViewModelBase
             catch (OperationCanceledException)
             {
             }
+            Progress = _done; // without a UI thread, queries finishing together may report their counts out of order
 
             UpdateVisibleResults();
             if (ct.IsCancellationRequested)

@@ -910,7 +910,13 @@ public partial class QueryWorkspaceViewModel : ViewModelBase, ISessionAware
     /// <returns>False when the tab list could not be written.</returns>
     public async Task<bool> SaveTabsAsync()
     {
-        if (!KeepsTabs) return true;
+        if (!KeepsTabs)
+        {
+            // Without a tab list, a crash would lose the text.
+            foreach (var doc in Documents.Where(d => d.FilePath is null || d.IsDirty).ToList())
+                await RecordAsync(doc, LocalHistoryReason.Autosaved);
+            return true;
+        }
         try
         {
             await _scripts.SaveTabsAsync(Documents.Select(StateOf));

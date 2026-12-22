@@ -64,20 +64,27 @@ public static class ResultEditing
 
         var stored = new Dictionary<ResultRow, IReadOnlyList<object?>>(ReferenceEqualityComparer.Instance);
         // A join shows one table row several times: the same edit made in each copy runs once, as the second would no longer match.
-        var updated = new HashSet<string>(StringComparer.Ordinal);
+        var updated = new Dictionary<string, IReadOnlyList<object?>?>(StringComparer.Ordinal); // with what it stored
         async Task RunAllAsync(IScriptSession tx, bool inOpenTransaction)
         {
             foreach (var (row, rowStatements) in perRow)
             {
-                IReadOnlyList<object?>? values = null;
+                object?[]? values = null;
                 foreach (var statement in rowStatements)
                 {
-                    if (statement.Kind == ResultChangeKind.Insert) values = await InsertAsync(tx, statement, row);
-                    else if (statement.Kind != ResultChangeKind.Update || !updated.Contains(statement.Sql))
+                    IReadOnlyList<object?>? read = null;
+                    if (statement.Kind == ResultChangeKind.Insert) read = await ReadRowAsync(tx, statement.Sql);
+                    else if (statement.Kind != ResultChangeKind.Update || !updated.TryGetValue(statement.Sql, out read))
                     {
                         await RunAsync(tx, statement, inOpenTransaction);
-                        updated.Add(statement.Sql);
+                        if (statement.ReadBack is { } select) read = await ReadRowAsync(tx, select);
+                        updated[statement.Sql] = read;
                     }
+                    if (read is null) continue;
+                    values ??= row.Values.ToArray();
+                    for (var i = 0; i < statement.ReturnedColumns.Count && i < read.Count; i++)
+                        foreach (var column in statement.ReturnedColumns[i])
+                            if (column < values.Length) values[column] = read[i];
                 }
                 // In the open transaction the row's statements stay applied even when a later row fails: mark it saved
                 // now, so saving again does not insert it twice or look for a row it already deleted.
@@ -116,18 +123,10 @@ public static class ResultEditing
         return list + " statement(s)";
     }
 
-    /// <summary>Inserts a new row and returns its values as stored (defaults and generated keys filled in), or null when the
-    /// statement does not read the row back.</summary>
-    private static async Task<IReadOnlyList<object?>?> InsertAsync(IScriptSession session, ResultUpdate insert, ResultRow row)
-    {
-        var result = await session.QueryAsync(insert.Sql, TimeoutSeconds);
-        if (insert.ReturnedColumns.Count == 0 || result.ResultSets.LastOrDefault() is not { Rows: [var stored, ..] }) return null;
-        var values = row.Values.ToArray();
-        for (var i = 0; i < insert.ReturnedColumns.Count && i < stored.Count; i++)
-            foreach (var column in insert.ReturnedColumns[i])
-                if (column < values.Length) values[column] = stored[i];
-        return values;
-    }
+    /// <summary>Runs <paramref name="sql"/> and returns the row it reads back (defaults, generated keys and changed values as
+    /// stored), or null when it returns none.</summary>
+    private static async Task<IReadOnlyList<object?>?> ReadRowAsync(IScriptSession session, string sql) =>
+        (await session.QueryAsync(sql, TimeoutSeconds)).ResultSets.LastOrDefault() is { Rows: [var stored, ..] } ? stored : null;
 
     private static async Task RunAsync(IScriptSession session, ResultUpdate update, bool inOpenTransaction)
     {

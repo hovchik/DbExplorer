@@ -678,7 +678,7 @@ public partial class QueryViewModel : ViewModelBase, ISessionAware
             sql = await FillParametersAsync(sql, session.Provider.ProviderKey);
             if (sql is null) { Status = "Not run (parameters were not given)."; return; }
 
-            if (session.Profile.ReadOnly && ReadOnlyGuard.MayWrite(sql))
+            if (session.Profile.ReadOnly && ReadOnlyGuard.MayWrite(sql, ResultExporter.DialectFor(session.Provider.ProviderKey)))
             {
                 Status = ReadOnlyGuard.Refusal(session.Profile, "The script");
                 return;

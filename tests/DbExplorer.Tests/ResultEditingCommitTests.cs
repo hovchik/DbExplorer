@@ -64,6 +64,36 @@ public class ResultEditingCommitTests
         Assert.All(copies, c => Assert.False(c.HasChanges));
     }
 
+    [Fact]
+    public async Task Edited_cells_show_what_the_database_stored_so_the_next_edit_finds_the_row()
+    {
+        var tx = new FakeScript { Stored = ["Bob"] }; // a trigger or the column's type changed the value
+        ResultRow[] copies = [new(new object?[] { 2, "b", "b@x" }), new(new object?[] { 2, "b", "b@x" })];
+        foreach (var copy in copies) copy.SetValue(1, "  bob");
+
+        await ResultEditing.CommitAsync(Session(tx), Customers, copies, tx, Dialogs.Create());
+
+        Assert.Equal("SELECT [Name] FROM [dbo].[Customers] WHERE [CustomerId] = 2;", Assert.Single(tx.Queried));
+        Assert.All(copies, c => Assert.Equal([2, "Bob", "b@x"], c.Values));
+
+        copies[0].SetValue(1, "Al");
+        await ResultEditing.CommitAsync(Session(tx), Customers, copies, tx, Dialogs.Create());
+        Assert.EndsWith("AND [Name] = N'Bob';", tx.Executed[^1]);
+    }
+
+    [Fact]
+    public async Task An_edited_key_is_read_back_by_its_new_value()
+    {
+        var tx = new FakeScript();
+        var row = new ResultRow(new object?[] { 2, "b", "b@x" });
+        row.SetValue(0, 7);
+
+        await ResultEditing.CommitAsync(Session(tx), Customers, [row], tx, Dialogs.Create());
+
+        Assert.EndsWith("WHERE [CustomerId] = 7;", Assert.Single(tx.Queried));
+        Assert.Equal([7, "b", "b@x"], row.Values); // nothing came back: the typed value stays
+    }
+
     private static (ResultRow Deleted, ResultRow Edited, ResultRow Failing) Rows()
     {
         var deleted = new ResultRow(new object?[] { 1, "a", "a@x" });
@@ -84,6 +114,10 @@ public class ResultEditingCommitTests
     {
         public string? FailOn { get; set; }
         public List<string> Executed { get; } = [];
+        public List<string> Queried { get; } = [];
+
+        /// <summary>The row every query returns; none when null.</summary>
+        public IReadOnlyList<object?>? Stored { get; init; }
         public bool Committed { get; private set; }
 
         public Task<int> ExecuteAsync(string sql, int timeoutSeconds, CancellationToken ct = default)
@@ -95,8 +129,11 @@ public class ResultEditingCommitTests
         public Task<QueryExecutionResult> QueryAsync(string sql, int timeoutSeconds, int maxRows = int.MaxValue, CancellationToken ct = default,
             ReadOnlyScript? readOnly = null)
         {
-            Executed.Add(sql);
-            return Task.FromResult(new QueryExecutionResult());
+            Queried.Add(sql);
+            return Task.FromResult(new QueryExecutionResult
+            {
+                ResultSets = Stored is null ? [] : [new QueryResultSet { Columns = ["Name"], Rows = [Stored] }]
+            });
         }
 
         public Task CommitAsync(CancellationToken ct = default)

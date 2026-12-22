@@ -5,6 +5,7 @@ using DbExplorer.Application.Metadata;
 using DbExplorer.Application.Query;
 using DbExplorer.Application.Sessions;
 using DbExplorer.Core.Connections;
+using DbExplorer.Desktop.ViewModels;
 using DbExplorer.Providers.Postgres;
 using Npgsql;
 
@@ -153,6 +154,22 @@ public sealed class PostgresResultEditingIntegrationTests : IAsyncLifetime
         })));
         Assert.Equal(DBNull.Value, await Scalar("""SELECT note FROM "Orders" WHERE "OrderId" = 11"""));
         Assert.Equal(99.95m, await Scalar("""SELECT total FROM "Orders" WHERE "OrderId" = 10"""));
+    }
+
+    [SkippableFact]
+    public async Task A_value_the_column_rounds_can_be_edited_again()
+    {
+        Skip.If(Settings is null);
+        var (result, source) = await QueryAsync("""SELECT "OrderId", total FROM "Orders" WHERE "OrderId" = 10""");
+        var row = new ResultRow(Assert.Single(result.Rows));
+
+        row.SetValue(1, 1.239m);
+        await ResultEditing.CommitAsync(_session!, source, [row], openTransaction: null, dialogs: null);
+        Assert.Equal(1.24m, row.Values[1]);
+
+        row.SetValue(1, 5m);
+        await ResultEditing.CommitAsync(_session!, source, [row], openTransaction: null, dialogs: null);
+        Assert.Equal(5m, await Scalar("""SELECT total FROM "Orders" WHERE "OrderId" = 10"""));
     }
 
     [SkippableFact]

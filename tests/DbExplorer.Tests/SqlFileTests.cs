@@ -163,6 +163,8 @@ public class SqlFileTests : IDisposable
         thread.Start();
         thread.Join();
         Assert.False(secondIsPrimary);
+        Assert.True(second.AnotherIsRunning); // what keeps it from writing the first window's tabs
+        Assert.False(first.AnotherIsRunning);
         Assert.True(await second.TrySendAsync([PathOf("x.sql"), PathOf("y y.sql")], TimeSpan.FromSeconds(5)));
         var paths = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal([PathOf("x.sql"), PathOf("y y.sql")], paths);
@@ -262,6 +264,10 @@ public class SqlFileTests : IDisposable
         Assert.True(string.IsNullOrEmpty(tab.Sql));
         tab.Sql = "SELECT 'second'";
         await second.SaveTabsAsync();
+
+        // Its text survives a crash in the local history.
+        var history = await provider2.GetRequiredService<LocalHistoryStore>().LoadAsync(LocalHistoryStore.KeyFor(tab.Id, null));
+        Assert.Equal("SELECT 'second'", Assert.Single(history!.Versions).Text);
 
         Assert.Equal("SELECT 'first'", Assert.Single(await provider.GetRequiredService<ScriptStore>().LoadTabsAsync()).Sql);
         var main = provider2.GetRequiredService<MainWindowViewModel>();

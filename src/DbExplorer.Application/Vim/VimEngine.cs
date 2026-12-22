@@ -58,8 +58,6 @@ public sealed class VimEngine
     /// <summary>The unnamed register (what y, d and c keep and p puts).</summary>
     public string Register => _register;
 
-    public bool RegisterIsLinewise => _registerLinewise;
-
     /// <summary>Raised after every key that changed the mode, the pending keys, the command line or the message.</summary>
     public event Action? StateChanged;
 

@@ -64,7 +64,7 @@ public sealed record ImportRowError(long Row, string Column, string Message)
 /// <summary>The outcome of reading every row of the file against the mapping, before anything is sent.</summary>
 public sealed record ImportCheck(long Rows, long InvalidRows, IReadOnlyList<ImportRowError> Errors);
 
-public sealed record ImportResult(long Imported, long Skipped, TimeSpan Elapsed, bool BulkLoaded);
+public sealed record ImportResult(long Imported, long Skipped, TimeSpan Elapsed, bool BulkLoaded, string? Note = null);
 
 /// <summary>The server refused the import; nothing was kept (the transaction was rolled back).</summary>
 public sealed class ImportFailedException(string message, Exception? inner = null) : Exception(message, inner);
@@ -167,6 +167,13 @@ public static class TableImport
             ? $"SET IDENTITY_INSERT {TableName(plan.Table, quote)} {(on ? "ON" : "OFF")};"
             : null;
 
+    /// <summary>Moves the PostgreSQL sequences behind imported whole-number columns past the imported values.</summary>
+    private static IEnumerable<(string Column, string Sql)> SequenceResets(ImportPlan plan, SqlDialect dialect) =>
+        dialect == SqlDialect.Postgres
+            ? plan.Columns.Where(c => c.Family == TypeFamily.Integer)
+                .Select(c => (c.Column, Copy.SqlDialect.Postgres.ResetSequence(plan.Table.Schema, plan.Table.Name, c.Column)))
+            : [];
+
     /// <summary>The statements before the rows: CREATE TABLE, DELETE, IDENTITY_INSERT ON.</summary>
     public static IReadOnlyList<string> Preamble(ImportPlan plan, SqlDialect dialect, Func<string, string> quote)
     {
@@ -209,6 +216,7 @@ public static class TableImport
         }
         if (batch.Count > 0) sb.Append(InsertStatement(plan, batch, dialect, quote)).Append('\n').Append('\n');
         if (IdentityInsert(plan, dialect, quote, on: false) is { } off) sb.Append(off).Append('\n');
+        foreach (var (_, reset) in SequenceResets(plan, dialect)) sb.Append(reset).Append('\n');
         return sb.ToString().TrimEnd() + "\n";
     }
 
@@ -220,9 +228,7 @@ public static class TableImport
         byte[] bytes => "\\x" + System.Convert.ToHexString(bytes),
         DateTime dt => dt.ToString(dt.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture),
         DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFFzzz", CultureInfo.InvariantCulture),
-        TimeSpan ts => ts.Days != 0
-            ? $"{ts.Days} days {ts.Hours:00}:{ts.Minutes:00}:{ts.Seconds:00}.{ts.Ticks % TimeSpan.TicksPerSecond:0000000}"
-            : ts.ToString(@"hh\:mm\:ss\.fffffff", CultureInfo.InvariantCulture),
+        TimeSpan ts => ResultExporter.IntervalText(ts),
         _ => ResultExporter.FormatInvariant(value)
     };
 
@@ -329,9 +335,25 @@ public static class TableImport
             }
 
             if (IdentityInsert(plan, dialect, quote, on: false) is { } off) await session.ExecuteAsync(off, timeoutSeconds, ct);
+            var behind = new List<string>();
+            foreach (var (column, reset) in SequenceResets(plan, dialect))
+            {
+                await session.ExecuteAsync("SAVEPOINT dbx_sequence;", timeoutSeconds, ct);
+                try
+                {
+                    await session.ExecuteAsync(reset, timeoutSeconds, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Not allowed to read the table or change the sequence: the rows are still good.
+                    await session.ExecuteAsync("ROLLBACK TO SAVEPOINT dbx_sequence;", timeoutSeconds, ct);
+                    behind.Add($"{column} ({ex.Message})");
+                }
+            }
             await session.CommitAsync(ct);
             progress?.Report(sent);
-            return new ImportResult(sent, skipped, sw.Elapsed, bulk);
+            return new ImportResult(sent, skipped, sw.Elapsed, bulk,
+                behind.Count == 0 ? null : $"The sequence could not be moved past the imported values, so new rows may fail: {string.Join("; ", behind)}");
         }
         catch (Exception ex)
         {

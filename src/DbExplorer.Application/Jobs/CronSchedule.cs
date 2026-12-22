@@ -212,18 +212,6 @@ public sealed class CronSchedule
         return null;
     }
 
-    public IReadOnlyList<DateTime> NextRuns(DateTime after, int count)
-    {
-        var runs = new List<DateTime>();
-        var at = after;
-        while (runs.Count < count && Next(at) is { } next)
-        {
-            runs.Add(next);
-            at = next;
-        }
-        return runs;
-    }
-
     public string Describe()
     {
         if (Seconds is { } s) return s == 1 ? "Every second" : $"Every {s} seconds";

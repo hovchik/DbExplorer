@@ -154,9 +154,16 @@ public static partial class ResultExporter
             byte[] bytes => dialect == SqlDialect.SqlServer ? "0x" + Convert.ToHexString(bytes)
                 : dialect is SqlDialect.MySql or SqlDialect.Sqlite ? "X'" + Convert.ToHexString(bytes) + "'"
                 : "'\\x" + Convert.ToHexString(bytes) + "'::bytea",
+            TimeSpan ts when dialect == SqlDialect.MySql => Str((ts < TimeSpan.Zero ? "-" : "") +
+                $"{(long)ts.Duration().TotalHours:00}:{ts.Duration().Minutes:00}:{ts.Duration().Seconds:00}.{ts.Duration().Ticks % TimeSpan.TicksPerSecond / 10:000000}"),
+            TimeSpan ts when dialect != SqlDialect.SqlServer => Str(IntervalText(ts)),
             _ => Str(FormatInvariant(value))
         };
     }
+
+    /// <summary>A PostgreSQL interval: days and time each carry their own sign, '-1 days -02:00:00'.</summary>
+    internal static string IntervalText(TimeSpan ts) =>
+        (ts.Days != 0 ? $"{ts.Days} days " : "") + (ts < TimeSpan.Zero ? "-" : "") + ts.ToString(@"hh\:mm\:ss\.fffffff", CultureInfo.InvariantCulture);
 
     /// <summary>Writes an .xlsx (Office Open XML) with a header row; numbers stay numeric. Rows past Excel's sheet limit
     /// continue on further sheets (see <see cref="XlsxResultWriter"/>).</summary>
@@ -225,7 +232,7 @@ public static partial class ResultExporter
     {
         if (value is null or DBNull) return;
         var r = CellRef(column, row);
-        if (IsNumeric(value) && value is not bool)
+        if (IsNumeric(value) && !IsLongNumber(value))
             w.Write($"<c r=\"{r}\"><v>{FormatInvariant(value)}</v></c>");
         else if (value is bool b)
             w.Write($"<c r=\"{r}\" t=\"b\"><v>{(b ? 1 : 0)}</v></c>");
@@ -250,6 +257,10 @@ public static partial class ResultExporter
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString() ?? ""
     };
+
+    /// <summary>A whole number over Excel's 15 digits: as a number cell its last digits turn into zeros.</summary>
+    private static bool IsLongNumber(object value) => value is long or ulong or decimal &&
+        Convert.ToDecimal(value, CultureInfo.InvariantCulture) is var m && Math.Abs(m) >= 1_000_000_000_000_000m && m == decimal.Truncate(m);
 
     private static bool IsNumeric(object value) => value is byte or sbyte or short or ushort or int or uint or long
         or ulong or decimal or double or float && (value is not double d || double.IsFinite(d)) && (value is not float f || float.IsFinite(f));

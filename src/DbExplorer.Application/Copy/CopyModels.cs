@@ -183,9 +183,6 @@ public sealed record CopyPlan
     }
 
     public bool IsEmpty => Steps.Count == 0;
-
-    /// <summary>Streamed rows are not in <see cref="Script"/>; a saved script then only has the structure.</summary>
-    public bool HasStreamedSteps => Steps.Any(s => s.Stream is not null);
 }
 
 /// <summary>Where a step stands while a plan runs.</summary>

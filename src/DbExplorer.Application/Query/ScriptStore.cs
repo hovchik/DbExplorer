@@ -2,13 +2,6 @@ using System.Text.Json;
 
 namespace DbExplorer.Application.Query;
 
-/// <summary>A saved ad-hoc script, keyed by name.</summary>
-public sealed class SavedScript
-{
-    public string Name { get; set; } = "";
-    public string Sql { get; set; } = "";
-}
-
 /// <summary>One past execution, kept for quick recall.</summary>
 public sealed class ScriptHistoryEntry
 {
@@ -62,7 +55,6 @@ public sealed class ScriptStore(AppPaths paths)
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    private string ScriptsFile => Path.Combine(paths.Root, "scripts.json");
     private string HistoryFile => Path.Combine(paths.Root, "script-history.json");
     private string TabsFile => Path.Combine(paths.Root, "query-tabs.json");
     private string ClosedTabsFile => Path.Combine(paths.Root, "closed-query-tabs.json");
@@ -87,16 +79,6 @@ public sealed class ScriptStore(AppPaths paths)
         {
             Directory.CreateDirectory(paths.Root);
             await AtomicFile.WriteJsonAsync(ClosedTabsFile, tabs.ToList(), Json, ct);
-            return true;
-        }, ct);
-
-    public Task<List<SavedScript>> LoadScriptsAsync(CancellationToken ct = default) =>
-        Locked(() => ReadAsync<SavedScript>(ScriptsFile, ct), ct);
-
-    public Task SaveScriptsAsync(IEnumerable<SavedScript> scripts, CancellationToken ct = default) =>
-        Locked(async () =>
-        {
-            await AtomicFile.WriteJsonAsync(ScriptsFile, scripts.ToList(), Json, ct);
             return true;
         }, ct);
 

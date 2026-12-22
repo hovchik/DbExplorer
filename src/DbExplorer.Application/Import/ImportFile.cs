@@ -1,4 +1,5 @@
 using System.Text;
+using DbExplorer.Application.Query;
 
 namespace DbExplorer.Application.Import;
 
@@ -12,8 +13,12 @@ public sealed record ImportFileFormat
     public char Delimiter { get; init; } = ',';
     public char Quote { get; init; } = '"';
 
-    /// <summary>The text encoding's web name (utf-8, utf-16, iso-8859-1); null to detect it from the file.</summary>
+    /// <summary>The text encoding's web name (utf-8, utf-16, windows-1252); null to detect it from the file.</summary>
     public string? Encoding { get; init; }
+
+    /// <summary>What the number cells of a workbook are written with, so they read back with
+    /// <see cref="ImportValueOptions.DecimalSeparator"/>; the file itself always stores a point.</summary>
+    public char DecimalSeparator { get; init; } = '.';
 
     public bool HasHeader { get; init; } = true;
 
@@ -69,12 +74,29 @@ public sealed class ImportFile
         if (head.AsSpan().IndexOf((byte)0) >= 0 && !(head.Length >= 2 && (head[0] == 0xFF || head[0] == 0xFE)))
             throw new FormatException("This file is not text (it holds binary data). Import reads CSV, TSV and .xlsx files.");
 
-        var encoding = DelimitedText.DetectEncoding(head);
+        var encoding = DetectEncoding(path, head);
         var sample = encoding.GetString(head);
         var text = new ImportFile(path, ImportFileKind.Delimited, []);
         var delimiter = System.IO.Path.GetExtension(path).Equals(".tsv", StringComparison.OrdinalIgnoreCase) ? '\t' : DelimitedText.Sniff(sample);
         var textFormat = new ImportFileFormat { Kind = ImportFileKind.Delimited, Delimiter = delimiter, Encoding = encoding.WebName };
         return (text, textFormat with { HasHeader = GuessHeader(text.ReadRows(textFormat).Take(20).ToList()) });
+    }
+
+    /// <summary>The encoding by the file's first bytes; when those are plain ASCII, which says nothing, by the whole file.</summary>
+    private static Encoding DetectEncoding(string path, byte[] head)
+    {
+        if (head.Length < SampleBytes || !Ascii.IsValid(head)) return DelimitedText.DetectEncoding(head);
+        try
+        {
+            using var reader = new StreamReader(path, new UTF8Encoding(false, throwOnInvalidBytes: true));
+            var buffer = new char[SampleBytes];
+            while (reader.Read(buffer, 0, buffer.Length) > 0) { }
+            return new UTF8Encoding(false);
+        }
+        catch (DecoderFallbackException)
+        {
+            return SqlFileEncodings.For(SqlFileEncodings.Windows1252, strict: false);
+        }
     }
 
     private static byte[] ReadHead(string path)
@@ -90,19 +112,24 @@ public sealed class ImportFile
     /// <summary>Every row of the file as text, the header included, after <see cref="ImportFileFormat.SkipRows"/>.</summary>
     public IEnumerable<string[]> ReadRows(ImportFileFormat format)
     {
-        var rows = Kind == ImportFileKind.Excel ? ReadWorkbook(format.Sheet) : ReadText(format);
+        var rows = Kind == ImportFileKind.Excel ? ReadWorkbook(format) : ReadText(format);
         return format.SkipRows > 0 ? rows.Skip(format.SkipRows) : rows;
     }
 
-    private IEnumerable<string[]> ReadWorkbook(string? sheet)
+    private IEnumerable<string[]> ReadWorkbook(ImportFileFormat format)
     {
         using var reader = XlsxReader.Open(Path);
-        foreach (var row in reader.ReadRows(sheet)) yield return row;
+        foreach (var row in reader.ReadRows(format.Sheet, format.DecimalSeparator)) yield return row;
     }
 
     private IEnumerable<string[]> ReadText(ImportFileFormat format)
     {
-        var encoding = format.Encoding is { } name ? Encoding.GetEncoding(name) : DelimitedText.DetectEncoding(ReadHead(Path));
+        var encoding = format.Encoding switch
+        {
+            null => DetectEncoding(Path, ReadHead(Path)),
+            SqlFileEncodings.Windows1252 => SqlFileEncodings.For(SqlFileEncodings.Windows1252, strict: false),
+            { } name => Encoding.GetEncoding(name)
+        };
         using var reader = new StreamReader(Path, encoding, detectEncodingFromByteOrderMarks: true);
         foreach (var row in DelimitedText.ReadRows(reader, format.Delimiter, format.Quote)) yield return row;
     }

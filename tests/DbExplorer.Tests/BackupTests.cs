@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using DbExplorer.Application;
 using DbExplorer.Core.Backup;
 using DbExplorer.Core.Connections;
@@ -12,6 +14,71 @@ namespace DbExplorer.Tests;
 /// is read back from backup files.</summary>
 public sealed class BackupTests
 {
+    [Fact]
+    public async Task A_replaced_backup_stays_as_private_as_it_was()
+    {
+        var folder = Directory.CreateTempSubdirectory("dbx-private-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "shop.sql");
+            await File.WriteAllTextAsync(file, "old");
+            if (OperatingSystem.IsWindows())
+            {
+                var acl = new FileInfo(file).GetAccessControl();
+                acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.FullControl, AccessControlType.Allow));
+                new FileInfo(file).SetAccessControl(acl);
+            }
+            else File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var before = Access(file);
+
+            var whileWriting = "";
+            await ClientTools.ReplaceFileAsync(file, async part =>
+            {
+                await File.WriteAllTextAsync(part, "new");
+                whileWriting = Access(part);
+            });
+
+            Assert.Equal("new", await File.ReadAllTextAsync(file));
+            Assert.Equal(before, whileWriting);
+            Assert.Equal(before, Access(file));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+
+        static string Access(string path) => OperatingSystem.IsWindows()
+            ? new FileInfo(path).GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access)
+            : File.GetUnixFileMode(path).ToString();
+    }
+
+    [Fact]
+    public async Task A_file_is_replaced_only_by_a_finished_backup()
+    {
+        var folder = Directory.CreateTempSubdirectory("dbx-replace-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "shop.sql");
+            await File.WriteAllTextAsync(file, "old");
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() => ClientTools.ReplaceFileAsync(file, async part =>
+            {
+                await File.WriteAllTextAsync(part, "half");
+                throw new OperationCanceledException();
+            }));
+            Assert.Equal("old", await File.ReadAllTextAsync(file));
+
+            await ClientTools.ReplaceFileAsync(file, part => File.WriteAllTextAsync(part, "new"));
+            Assert.Equal("new", await File.ReadAllTextAsync(file));
+            Assert.Single(Directory.GetFiles(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
     private static ConnectionProfile Pg(Action<ConnectionProfile>? change = null)
     {
         var p = new ConnectionProfile { ProviderKey = "Postgres", Host = "db.example", Port = 5433, UserName = "app", Password = "s3cret", Database = "shop" };

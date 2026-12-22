@@ -94,7 +94,54 @@ public sealed class PostgresMigrationIntegrationTests : IAsyncLifetime
         var constraints = new Dictionary<DbObject, DbTableConstraints>();
         foreach (var table in snapshot.Objects.Where(o => o.Type == DbObjectType.Table))
             constraints[table] = await provider.GetTableConstraintsAsync(table);
-        return new MigrationSide(snapshot, Pg, database, constraints);
+        return new MigrationSide(snapshot, Pg, database, constraints, await PostgresViewExtras.LoadAsync(provider, database));
+    }
+
+    [SkippableFact]
+    public async Task Views_in_the_way_of_a_table_change_come_back_with_everything_they_had()
+    {
+        Skip.If(Settings is null);
+        await Exec(Source, "CREATE TABLE items (id integer, total integer, note text)");
+        await Exec(Target, """
+            CREATE EXTENSION IF NOT EXISTS pg_trgm;
+            CREATE TABLE items (id integer, total integer);
+            CREATE VIEW item_list WITH (security_barrier = true) AS SELECT id, total FROM items;
+            CREATE MATERIALIZED VIEW item_sum AS SELECT id, id::text AS code FROM items;
+            CREATE INDEX "Item code" ON item_sum USING gin (code gin_trgm_ops);
+            CREATE FUNCTION skip_it() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+            CREATE TRIGGER item_insert INSTEAD OF INSERT ON item_list FOR EACH ROW EXECUTE FUNCTION skip_it();
+            COMMENT ON VIEW item_list IS 'It''s the list';
+            COMMENT ON COLUMN item_list.id IS 'key';
+            GRANT SELECT ON item_list TO PUBLIC;
+            GRANT UPDATE (total) ON item_list TO pg_monitor;
+            GRANT SELECT ON item_sum TO pg_monitor WITH GRANT OPTION;
+            ALTER VIEW item_list OWNER TO pg_database_owner;
+            """);
+        var before = await StateAsync();
+        Assert.Contains("gin_trgm_ops", before);
+
+        var script = MigrationScriptBuilder.Build(await ReadAsync(Source), await ReadAsync(Target),
+            new MigrationOptions { Only = [(DbObjectType.Table, "public", "items")] });
+        Assert.Contains("DROP VIEW", script.Script);
+        await RunAsync(script.Script);
+
+        Assert.Equal(before, await StateAsync());
+
+        static async Task<string> StateAsync()
+        {
+            await using var cn = new NpgsqlConnection(PostgresSql.BuildConnectionString(Profile(Target)));
+            await cn.OpenAsync();
+            await using var cmd = new NpgsqlCommand("""
+                SELECT string_agg(concat_ws('|', c.relname, c.relkind, pg_get_viewdef(c.oid), pg_get_userbyid(c.relowner), c.reloptions::text,
+                           obj_description(c.oid, 'pg_class'),
+                           (SELECT string_agg(a::text, ',' ORDER BY a::text) FROM unnest(c.relacl) a),
+                           (SELECT string_agg(concat_ws(':', attname, attacl::text, col_description(c.oid, attnum)), ',' ORDER BY attnum) FROM pg_attribute WHERE attrelid = c.oid AND attnum > 0),
+                           (SELECT string_agg(pg_get_indexdef(indexrelid), ',') FROM pg_index WHERE indrelid = c.oid),
+                           (SELECT string_agg(pg_get_triggerdef(oid), ',') FROM pg_trigger WHERE tgrelid = c.oid)), E'\n' ORDER BY c.relname)
+                FROM pg_class c WHERE c.relname IN ('item_list', 'item_sum')
+                """, cn);
+            return (string)(await cmd.ExecuteScalarAsync())!;
+        }
     }
 
     private static async Task RunAsync(string script)

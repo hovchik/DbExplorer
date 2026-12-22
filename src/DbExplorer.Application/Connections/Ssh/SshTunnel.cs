@@ -72,9 +72,6 @@ public sealed class SshTunnel : IAsyncDisposable
 
     public bool IsConnected => _client.IsConnected;
 
-    /// <summary>Why the SSH server last refused to open a connection to the database (null when it never did).</summary>
-    public string? ForwardError => _forwardError;
-
     internal static SshTunnel Start(SshClient client, string server, string remoteHost, int remotePort, Func<CancellationToken, Task<SshClient>> reconnect) =>
         new(client, server, remoteHost, remotePort, reconnect);
 
@@ -185,7 +182,7 @@ public sealed class SshTunnel : IAsyncDisposable
             }
             catch (Exception ex) when (ex is SocketException or IOException or TimeoutException or ObjectDisposedException)
             {
-                // The driver sees the connection close; ForwardError explains why when the SSH side refused it.
+                // The driver sees the connection close; _forwardError explains why when the SSH side refused it.
             }
         }
     }

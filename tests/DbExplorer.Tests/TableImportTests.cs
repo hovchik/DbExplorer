@@ -46,6 +46,61 @@ public sealed class TableImportTests : IDisposable
         Assert.Equal([["a", "b"], ["1", "2"], ["3", "4"]], rows);
     }
 
+    [Theory]
+    [InlineData("26:00:00", 26 * 3600)]
+    [InlineData("-26:30", -(26 * 3600 + 1800))]
+    [InlineData("-02:30", -9000)]
+    [InlineData("1.02:00:00", 26 * 3600)]
+    public void Times_may_be_longer_than_a_day_or_negative(string text, int seconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(seconds), ImportValues.Parse(text, TypeFamily.Time, new ImportValueOptions()).Value);
+
+    [Fact]
+    public void A_quote_that_is_never_closed_is_an_error()
+    {
+        var error = Assert.Throws<FormatException>(() => DelimitedText.ParseAll("a,b\n1,x\n2,\"y\n3,z\n", ','));
+        Assert.Contains("row 3", error.Message);
+        Assert.Equal(';', DelimitedText.Sniff("a;b\n1;x\n2;\"cut off he"));
+    }
+
+    [Fact]
+    public void Windows_text_keeps_its_euro_sign_and_quotes()
+    {
+        var path = WriteFile("prices.csv", "name,price\nPepe,5 EUR\n", Encoding.Latin1);
+        File.WriteAllBytes(path, [.. "name,price\n"u8, 0x93, .. "Pepe"u8, 0x94, .. ",5 "u8, 0x80, .. "\n"u8]);
+
+        var (file, format) = ImportFile.Open(path);
+
+        Assert.Equal(["\u201CPepe\u201D", "5 \u20AC"], file.ReadDataRows(format).Single());
+    }
+
+    [Fact]
+    public void An_accent_far_into_the_file_still_decides_the_encoding()
+    {
+        var text = "name,n\n" + string.Concat(Enumerable.Repeat("plain,1\n", 10_000)) + "Jos\u00E9,2\n";
+        foreach (var encoding in new[] { Encoding.Latin1, new UTF8Encoding(false) })
+        {
+            var (file, format) = ImportFile.Open(WriteFile($"late-{encoding.WebName}.csv", text, encoding));
+            Assert.Equal("Jos\u00E9", file.ReadDataRows(format).Last()[0]);
+        }
+    }
+
+    [Fact]
+    public void Workbook_numbers_are_read_the_same_whichever_separator_the_text_cells_use()
+    {
+        var path = WriteFile("numbers.xlsx", "", Encoding.UTF8);
+        using (var stream = File.Create(path))
+            ResultExporter.WriteXlsx(stream, ["n", "text", "id"], [[12.345m, "1.234,5", 1234567890123456789L], [0.125m, "0,5", 7L]]);
+        var (file, format) = ImportFile.Open(path);
+
+        var rows = file.ReadDataRows(format with { DecimalSeparator = ',' }).ToList();
+
+        var options = new ImportValueOptions { DecimalSeparator = ',' };
+        Assert.Equal([12.345m, 0.125m], rows.Select(r => (decimal)ImportValues.Parse(r[0], TypeFamily.Decimal, options).Value!));
+        Assert.Equal([1234.5m, 0.5m], rows.Select(r => (decimal)ImportValues.Parse(r[1], TypeFamily.Decimal, options).Value!));
+        Assert.Equal(["1234567890123456789", "7"], rows.Select(r => r[2]));
+        Assert.Equal("12.345", file.ReadDataRows(format).First()[0]);
+    }
+
     [Fact]
     public void A_quote_inside_an_unquoted_field_is_text()
     {
@@ -68,7 +123,7 @@ public sealed class TableImportTests : IDisposable
         Assert.Equal("utf-8", DelimitedText.DetectEncoding(Encoding.UTF8.GetPreamble().Concat("ab"u8.ToArray()).ToArray()).WebName);
         Assert.Equal("utf-16", DelimitedText.DetectEncoding([0xFF, 0xFE, 0x61, 0]).WebName);
         Assert.Equal("utf-8", DelimitedText.DetectEncoding("Grüße"u8.ToArray()).WebName);
-        Assert.Equal("iso-8859-1", DelimitedText.DetectEncoding([0x47, 0x72, 0xFC, 0xDF, 0x65]).WebName);
+        Assert.Equal("windows-1252", DelimitedText.DetectEncoding([0x47, 0x72, 0xFC, 0xDF, 0x65]).WebName);
     }
 
     [Fact]
@@ -414,6 +469,8 @@ public sealed class TableImportTests : IDisposable
         Assert.Equal("2024-01-02 03:04:05.5", TableImport.CopyText(new DateTime(2024, 1, 2, 3, 4, 5, 500)));
         Assert.Equal("1.5", TableImport.CopyText(1.5m));
         Assert.Equal("2 days 01:00:00.0000000", TableImport.CopyText(new TimeSpan(2, 1, 0, 0)));
+        Assert.Equal("-02:30:00.0000000", TableImport.CopyText(new TimeSpan(-2, -30, 0)));
+        Assert.Equal("-1 days -02:00:00.0000000", TableImport.CopyText(new TimeSpan(-26, 0, 0)));
     }
 
     [Fact]

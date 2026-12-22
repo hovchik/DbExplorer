@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
 using System.Text.RegularExpressions;
 
 namespace DbExplorer.Core.Backup;
@@ -243,6 +244,49 @@ public static partial class ClientTools
 
     /// <summary>A file only the current user can read, for passing a password to a tool; deleted on dispose.</summary>
     public static PrivateFile WritePrivateFile(string content) => new(content);
+
+    /// <summary>Has <paramref name="write"/> make the file under another name next to <paramref name="path"/> and moves it there
+    /// when it is finished, so a failed or cancelled backup never costs the one it was to replace.</summary>
+    public static async Task ReplaceFileAsync(string path, Func<string, Task> write)
+    {
+        var part = $"{path}.{Guid.NewGuid():N}.part";
+        try
+        {
+            if (File.Exists(path)) CreateWithAccessOf(path, part);
+            await write(part);
+        }
+        catch
+        {
+            try { File.Delete(part); } catch (Exception) { /* left for the user */ }
+            throw;
+        }
+        try
+        {
+            File.Move(part, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new BackupException($"The backup is finished, but {path} could not be replaced ({ex.Message}). It was kept as {part}.", inner: ex);
+        }
+    }
+
+    /// <summary>An empty file that only those who can read <paramref name="path"/> can read: the tools write into an existing
+    /// file, so a private backup's replacement is never open to others, not even while it is written.</summary>
+    private static void CreateWithAccessOf(string path, string part)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            var mode = File.GetUnixFileMode(path);
+            using (new FileStream(part, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = mode })) { }
+            File.SetUnixFileMode(part, mode); // the umask may have taken some of it away
+            return;
+        }
+        var access = new FileInfo(path).GetAccessControl(AccessControlSections.Access);
+        if (!access.AreAccessRulesProtected) return; // the folder's rules, which the new file gets as well
+        File.Create(part).Dispose();
+        access.SetAccessRuleProtection(isProtected: true, preserveInheritance: true); // marks the rules as changed, or they are not saved
+        new FileInfo(part).SetAccessControl(access);
+    }
 
     public sealed class PrivateFile : IDisposable
     {

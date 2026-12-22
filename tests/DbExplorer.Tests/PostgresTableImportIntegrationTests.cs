@@ -1,4 +1,5 @@
 using DbExplorer.Application.Design;
+using DbExplorer.Application.Export;
 using DbExplorer.Application.Import;
 using DbExplorer.Core.Abstractions;
 using DbExplorer.Core.Connections;
@@ -179,6 +180,60 @@ public sealed class PostgresTableImportIntegrationTests : IAsyncLifetime
 
         Assert.Equal(2L, await Scalar("SELECT count(*) FROM people"));
         Assert.Equal(201L, await Scalar("SELECT sum(id) FROM people"));
+    }
+
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_sequence_moves_past_imported_ids_and_never_back(bool copy)
+    {
+        Skip.If(Settings is null);
+        IDatabaseProvider provider = copy ? _provider! : new InsertOnly(_provider!);
+        Task Import(string id) => TableImport.RunAsync(provider, PeoplePlan(["id", "name"]), [[id, "x"]], 2, 30);
+        const string add = "INSERT INTO people (name) VALUES ('next') RETURNING id";
+
+        await Import("100");
+        Assert.Equal(101, await Scalar(add));
+        await Import("50");
+        Assert.Equal(102, await Scalar(add));
+    }
+
+    [SkippableFact]
+    public async Task An_import_without_the_right_to_the_sequence_still_works_and_says_so()
+    {
+        Skip.If(Settings is null);
+        await Scalar("""
+            DO $$ BEGIN CREATE ROLE dbx_import_writer LOGIN PASSWORD 'dbx-import-writer'; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+            GRANT INSERT, SELECT ON people TO dbx_import_writer;
+            """);
+        var profile = Profile(Database);
+        profile.UserName = "dbx_import_writer";
+        profile.Password = "dbx-import-writer";
+        await using var writer = new PostgresProvider(profile);
+        try
+        {
+            var result = await TableImport.RunAsync(writer, PeoplePlan(["id", "name"]), [["100", "x"]], 2, 30);
+
+            Assert.Contains("id", result.Note);
+            Assert.Equal(2L, await Scalar("SELECT count(*) FROM people"));
+        }
+        finally
+        {
+            await Scalar("DROP OWNED BY dbx_import_writer; DROP ROLE dbx_import_writer");
+        }
+    }
+
+    [SkippableTheory]
+    [InlineData("-02:30:00")]
+    [InlineData("-1 days -02:30:00")]
+    [InlineData("26:00:00.5")]
+    public async Task Intervals_keep_their_sign_and_length(string interval)
+    {
+        Skip.If(Settings is null);
+        var span = (TimeSpan)(await Scalar($"SELECT interval '{interval}'"))!;
+        var literal = ResultExporter.SqlLiteral(span, SqlDialect.Postgres);
+        Assert.Equal(span, await Scalar($"SELECT interval {literal}"));
+        Assert.Equal(span, await Scalar($"SELECT interval '{TableImport.CopyText(span)}'"));
     }
 
     [SkippableTheory]

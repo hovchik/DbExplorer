@@ -48,8 +48,6 @@ public sealed record MetadataSearchGroup(
 {
     public string FullName => $"{Schema}.{ObjectName}";
 
-    public int HitCount => (NameMatch is null ? 0 : 1) + Columns.Count + CodeLines.Count;
-
     public DbObject ToObject() => new() { Database = Database, Schema = Schema, Name = ObjectName, Type = ObjectType };
 }
 

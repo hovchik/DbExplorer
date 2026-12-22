@@ -14,8 +14,6 @@ namespace DbExplorer.Providers.Postgres;
 /// </summary>
 public static partial class PostgresBackup
 {
-    public static readonly string[] DumpTools = ["pg_dump", "pg_restore", "psql"];
-
     /// <summary>Where installers put the client tools, newest first within each.</summary>
     public static IReadOnlyList<string> InstallFolders()
     {
@@ -189,20 +187,18 @@ public static partial class PostgresBackup
         var support = await GetSupportAsync(p, serverVersion, toolFolder, ct);
         if (!support.IsAvailable) throw new BackupException(support.Problem + " " + support.Setup);
         var exe = ClientTools.ExecutableIn(support.ToolFolder!, "pg_dump")!;
-        var args = DumpArguments(p, r);
-        progress.Report(new BackupProgress(CommandLine("pg_dump", args)));
-
         var tables = 0;
-        var result = await ClientTools.RunAsync(exe, args, ToolEnvironment(p), line =>
+        await ClientTools.ReplaceFileAsync(r.Path, async part =>
         {
-            if (line.Contains("dumping contents of table", StringComparison.Ordinal)) tables++;
-            progress.Report(new BackupProgress(line));
-        }, null, null, ct);
-        if (result.ExitCode != 0)
-        {
-            TryDelete(r.Path);
-            throw new BackupException("pg_dump stopped with an error: " + LastError(result), result.Output);
-        }
+            var args = DumpArguments(p, r with { Path = part });
+            progress.Report(new BackupProgress(CommandLine("pg_dump", args)));
+            var result = await ClientTools.RunAsync(exe, args, ToolEnvironment(p), line =>
+            {
+                if (line.Contains("dumping contents of table", StringComparison.Ordinal)) tables++;
+                progress.Report(new BackupProgress(line));
+            }, null, null, ct);
+            if (result.ExitCode != 0) throw new BackupException("pg_dump stopped with an error: " + LastError(result), result.Output);
+        });
         progress.Report(new BackupProgress(
             r.SchemaOnly ? "Backup finished (schema only)." : $"Backup finished: {tables:N0} table(s) with their rows.", 100));
     }
@@ -456,11 +452,6 @@ public static partial class PostgresBackup
         var error = result.LastLines.LastOrDefault(l => l.Contains("error:", StringComparison.OrdinalIgnoreCase) || l.StartsWith("ERROR:", StringComparison.Ordinal))
                     ?? result.LastLines.LastOrDefault() ?? $"exit code {result.ExitCode}";
         return error.Trim();
-    }
-
-    internal static void TryDelete(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); } catch (Exception) { /* left for the user */ }
     }
 }
 

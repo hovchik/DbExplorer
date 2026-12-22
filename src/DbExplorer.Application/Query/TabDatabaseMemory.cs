@@ -14,8 +14,6 @@ public sealed class TabDatabaseMemory
     /// </summary>
     public string? Pending { get; set; }
 
-    public IReadOnlyDictionary<Guid, string> ByConnection => _byConnection;
-
     /// <summary>
     /// The database to start in on <paramref name="connectionId"/>; null for the connection's default.
     /// <paramref name="remembered"/> is true when the user picked it on this connection before, so a database that is

@@ -112,6 +112,28 @@ public class ResultExporterTests
     }
 
     [Fact]
+    public void Times_over_a_day_and_negative_ones_keep_their_length()
+    {
+        Assert.Equal("'1 days 02:00:00.0000000'", ResultExporter.SqlLiteral(TimeSpan.FromHours(26), SqlDialect.Postgres));
+        Assert.Equal("'26:00:00.000000'", ResultExporter.SqlLiteral(TimeSpan.FromHours(26), SqlDialect.MySql));
+        Assert.Equal("'-02:30:00.000000'", ResultExporter.SqlLiteral(TimeSpan.FromHours(-2.5), SqlDialect.MySql));
+    }
+
+    [Fact]
+    public void Xlsx_keeps_every_digit_of_long_numbers()
+    {
+        using var ms = new MemoryStream();
+        ResultExporter.WriteXlsx(ms, ["a", "b", "c", "d"], [[1234567890123456789L, 1234567890123456m, 123456789012345L, 1234567890123.4567m]]);
+        ms.Position = 0;
+        using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+        XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        var cells = XDocument.Load(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open()).Descendants(ns + "row").Last().Elements().ToList();
+
+        Assert.Equal(["inlineStr", "inlineStr", null, null], cells.Select(c => c.Attribute("t")?.Value));
+        Assert.Equal("1234567890123456789", cells[0].Value);
+    }
+
+    [Fact]
     public void Xlsx_is_a_valid_package_with_typed_cells()
     {
         using var ms = new MemoryStream();

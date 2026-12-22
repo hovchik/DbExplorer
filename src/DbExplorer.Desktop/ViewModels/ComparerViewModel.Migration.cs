@@ -3,8 +3,10 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DbExplorer.Application.Compare;
+using DbExplorer.Application.Copy;
 using DbExplorer.Application.Sessions;
 using DbExplorer.Core.Models;
+using DbExplorer.Desktop.Services;
 
 namespace DbExplorer.Desktop.ViewModels;
 
@@ -108,6 +110,20 @@ public partial class ComparerViewModel
             var leftConstraints = await ReadMigrationConstraintsAsync(left, leftTables, "left", ct);
             var rightConstraints = await ReadMigrationConstraintsAsync(right, rightTables, "right", ct);
 
+            ILookup<(string, string), string>? rightViewExtras = null;
+            if (right.Provider.ProviderKey == SqlDialect.PostgresKey)
+            {
+                MigrationStatus = "Reading the permissions and indexes of the views on the right…";
+                try
+                {
+                    rightViewExtras = await PostgresViewExtras.LoadAsync(right.Provider, rightDatabase, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    ErrorLog.Write("migration view extras", ex); // the script warns about each view it affects
+                }
+            }
+
             MigrationStatus = "Building the script…";
             var options = new MigrationOptions
             {
@@ -117,7 +133,7 @@ public partial class ComparerViewModel
             };
             var script = await Task.Run(() => MigrationScriptBuilder.Build(
                 new MigrationSide(left.Snapshot, left.Provider.ProviderKey, leftDatabase, leftConstraints),
-                new MigrationSide(right.Snapshot, right.Provider.ProviderKey, rightDatabase, rightConstraints),
+                new MigrationSide(right.Snapshot, right.Provider.ProviderKey, rightDatabase, rightConstraints, rightViewExtras),
                 options), ct);
 
             _allMigrationItems = script.Items;

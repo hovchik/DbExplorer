@@ -10,9 +10,6 @@ public static class SqliteSql
     /// <summary>The name SQLite gives the opened file. It plays both the database and the schema in the rest of the app.</summary>
     public const string Main = "main";
 
-    /// <summary>File extensions offered by the file pickers and recognised on the command line.</summary>
-    public static readonly string[] FileExtensions = ["db", "sqlite", "sqlite3", "db3", "s3db", "sl3"];
-
     public static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
 
     public static string QuoteFullName(string schema, string name) =>

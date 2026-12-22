@@ -27,9 +27,6 @@ public partial class NavigatorView : UserControl
         };
     }
 
-    /// <summary>Puts the caret in the filter box (Ctrl+Shift+N style "find in tree").</summary>
-    public void FocusFilter() => FilterBox.Focus();
-
     private async void OnCopyRequested(string text)
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(text);

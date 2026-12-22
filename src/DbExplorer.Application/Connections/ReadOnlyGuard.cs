@@ -35,13 +35,16 @@ public static class ReadOnlyGuard
     /// <summary>
     /// Whether <paramref name="sql"/> may change anything. Comments, string literals and quoted names are ignored, so
     /// <c>WHERE note = 'delete me'</c> still reads; dynamic SQL (EXEC, sp_executesql) and MySQL's executable comments
-    /// (<c>/*! … */</c>) always count as a write.
+    /// (<c>/*! … */</c>) and nested comments always count as a write.
     /// </summary>
     public static bool MayWrite(string sql)
     {
         var tokens = SqlLexer.Tokenize(sql);
-        if (tokens.Any(t => t.Kind == SqlTokenKind.Comment &&
-                            (t.Text.StartsWith("/*!", StringComparison.Ordinal) || t.Text.StartsWith("/*M!", StringComparison.Ordinal))))
+        // MySQL runs /*! … */, and ends a comment at its first */ where the lexer (like the other engines) nests: what
+        // follows the inner comment would run there unseen.
+        if (tokens.Any(t => t.Kind == SqlTokenKind.Comment && t.Text.StartsWith("/*", StringComparison.Ordinal) &&
+                            (t.Text.StartsWith("/*!", StringComparison.Ordinal) || t.Text.StartsWith("/*M!", StringComparison.Ordinal) ||
+                             t.Text.IndexOf("/*", 2, StringComparison.Ordinal) >= 0)))
             return true;
         // "# …", $$…$$ and DELIMITER lines are comments or strings in one engine and code in another (SELECT 1 AS # DELETE …
         // on SQL Server), so their text still counts.

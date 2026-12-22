@@ -32,7 +32,8 @@ jobs:
         run: dotnet test -c Release --no-build --logger "console;verbosity=minimal"
 
   databases:
-    runs-on: ubuntu-latest
+    # Not -latest: the PostgreSQL and MySQL images below match the pg_dump and mysqldump of this runner version.
+    runs-on: ubuntu-24.04
     # Throwaway servers that live as long as the job; the password protects nothing.
     env:
       DBEXPLORER_TEST_PG: localhost;5432;postgres;Dbx-test-1234
@@ -40,7 +41,6 @@ jobs:
       DBEXPLORER_TEST_MYSQL: 127.0.0.1;3306;root;Dbx-test-1234
       DBEXPLORER_TEST_MARIADB: 127.0.0.1;3307;root;Dbx-test-1234
     services:
-      # PostgreSQL and MySQL match the pg_dump and mysqldump of the runner, which the backup tests use.
       postgres:
         image: postgres:16
         env:

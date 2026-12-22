@@ -190,6 +190,9 @@ public class ResultEditingTests
         Assert.Equal("UPDATE \"sales\".\"Orders\" SET \"OrderDate\" = '2024-05-06 07:08:09+00' WHERE \"OrderId\" = 1 AND \"OrderDate\" IS NULL;", update.Sql);
 
         Assert.Equal("'01:02:03.0000000'", ResultEditSql.Literal(new TimeSpan(1, 2, 3), SqlDialect.Postgres));
+        Assert.Equal("'-01:00:00.0000000'", ResultEditSql.Literal(TimeSpan.FromHours(-1), SqlDialect.Postgres));
+        Assert.Equal("'2 days 03:00:00.5000000'", ResultEditSql.Literal(new TimeSpan(2, 3, 0, 0, 500), SqlDialect.Postgres));
+        Assert.Equal("'-1 days -02:30:00.0000000'", ResultEditSql.Literal(-new TimeSpan(1, 2, 30, 0), SqlDialect.Postgres));
         Assert.Equal("TRUE", ResultEditSql.Literal(true, SqlDialect.Postgres));
         Assert.Equal("NULL", ResultEditSql.Literal(null, SqlDialect.Postgres));
     }

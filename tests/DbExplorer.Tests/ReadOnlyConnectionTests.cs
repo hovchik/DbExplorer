@@ -24,6 +24,7 @@ public class ReadOnlyConnectionTests
     [InlineData("SELECT 1 AS\nDELIMITER DELETE\nFROM t", true)]
     [InlineData("/*!50000 DELETE FROM t */", true)]
     [InlineData("/*M! DELETE FROM t */", true)]
+    [InlineData("SELECT 1 /* outer /* inner */; SET SESSION TRANSACTION READ WRITE; DELETE FROM t; -- */", true)]
     [InlineData("SELECT * FROM OPENQUERY(srv, 'DELETE FROM t')", true)]
     [InlineData("SELECT * FROM OPENROWSET('MSOLEDBSQL', 'srv', 'DELETE FROM t')", true)]
     public void Writes_are_recognized_outside_comments_and_strings(string sql, bool writes) =>

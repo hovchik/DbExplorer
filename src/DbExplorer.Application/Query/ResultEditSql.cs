@@ -252,9 +252,9 @@ public static class ResultEditSql
             DateOnly d when sqlServer => $"CAST({Text(ResultExporter.FormatInvariant(d))} AS date)",
             TimeOnly t when sqlServer => $"CAST({Text(ResultExporter.FormatInvariant(t))} AS time(7))",
             TimeSpan ts when sqlServer => $"CAST({Text(ts.ToString("c", CultureInfo.InvariantCulture))} AS time(7))",
-            TimeSpan ts => Text(ts.Days != 0
-                ? $"{ts.Days} days {ts.Hours:00}:{ts.Minutes:00}:{ts.Seconds:00}.{ts.Ticks % TimeSpan.TicksPerSecond:0000000}"
-                : ts.ToString(@"hh\:mm\:ss\.fffffff", CultureInfo.InvariantCulture)),
+            // Days and time each carry their own sign in PostgreSQL: '-1 days -02:00:00'.
+            TimeSpan ts => Text((ts.Days != 0 ? $"{ts.Days} days " : "") + (ts < TimeSpan.Zero ? "-" : "") +
+                ts.ToString(@"hh\:mm\:ss\.fffffff", CultureInfo.InvariantCulture)),
             char c => Text(c.ToString()),
             _ => ResultExporter.SqlLiteral(value, dialect)
         };

@@ -42,14 +42,15 @@ public sealed class SchemaHistoryStore(AppPaths paths)
 
     private string FilePath(string key) => Path.Combine(paths.CacheDirectory, $"{key}.history.db");
 
-    /// <summary>Stores the snapshot as a new version unless it equals the latest one; returns the new version.</summary>
+    /// <summary>Stores the snapshot as a new version unless it equals the latest one; returns the new version. Databases the
+    /// snapshot could not read keep their entries of the latest version, so they never look dropped.</summary>
     public async Task<SchemaVersion?> RecordAsync(string key, MetadataSnapshot snapshot, CancellationToken ct = default)
     {
         var entries = await Task.Run(() => Canonicalize(snapshot), ct);
         await WriteLock.WaitAsync(ct);
         try
         {
-            return await Task.Run(() => Record(key, snapshot.RefreshedAt, entries), ct);
+            return await Task.Run(() => Record(key, snapshot.RefreshedAt, entries, snapshot.SkippedDatabases), ct);
         }
         finally
         {
@@ -223,7 +224,8 @@ public sealed class SchemaHistoryStore(AppPaths paths)
 
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
 
-    private SchemaVersion? Record(string key, DateTimeOffset takenAt, IReadOnlyList<(SchemaEntry Entry, string Text)> entries)
+    private SchemaVersion? Record(string key, DateTimeOffset takenAt, IReadOnlyList<(SchemaEntry Entry, string Text)> entries,
+        IReadOnlyList<string> skippedDatabases)
     {
         using var cn = Open(key);
         long? latest;
@@ -233,9 +235,13 @@ public sealed class SchemaHistoryStore(AppPaths paths)
             latest = cmd.ExecuteScalar() is long id ? id : null;
         }
 
+        bool Skipped(SchemaEntry e) => skippedDatabases.Contains(e.Database, StringComparer.OrdinalIgnoreCase);
+        if (skippedDatabases.Count > 0) entries = entries.Where(e => !Skipped(e.Entry)).ToList();
         if (latest is long last)
         {
             var previous = ReadEntries(cn, last);
+            // Their texts are stored already (by hash), so an empty one here is never written.
+            if (skippedDatabases.Count > 0) entries = [.. entries, .. previous.Where(Skipped).Select(e => (e, ""))];
             if (Diff(previous, entries.Select(e => e.Entry).ToList()).Count == 0) return null;
         }
 

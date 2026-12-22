@@ -11,7 +11,7 @@ using Microsoft.Data.SqlClient;
 
 namespace DbExplorer.Providers.SqlServer;
 
-public sealed class SqlServerProvider : IDatabaseProvider, IDatabaseBackupProvider
+public sealed class SqlServerProvider : IDatabaseProvider, IDatabaseBackupProvider, IPartialCatalogProvider
 {
     private const int MetadataLockTimeoutMs = 5000;
     private const int MetadataCommandTimeoutSeconds = 120;
@@ -21,6 +21,7 @@ public sealed class SqlServerProvider : IDatabaseProvider, IDatabaseBackupProvid
     private const int MaxParallelDatabases = 8;
 
     private readonly SemaphoreSlim _catalogGate = new(MaxParallelDatabases, MaxParallelDatabases);
+    private readonly SkippedCatalogReads _skipped = new();
     private readonly object _databasesLock = new();
     private Task<IReadOnlyList<string>>? _databases;
 
@@ -64,6 +65,8 @@ public sealed class SqlServerProvider : IDatabaseProvider, IDatabaseBackupProvid
         var version = await ScalarAsync<string>(SqlServerQueries.ServerVersion, null, ct);
         return (version ?? "").Split('\n')[0].Trim();
     }
+
+    public IReadOnlyList<string> SkippedDatabases => _skipped.Databases;
 
     public Task<IReadOnlyList<DbObject>> GetObjectsAsync(CancellationToken ct = default) =>
         QueryAcrossDatabasesAsync<DbObject>(SqlServerQueries.Objects, (o, db) => o with { Database = db }, ct);
@@ -109,6 +112,7 @@ public sealed class SqlServerProvider : IDatabaseProvider, IDatabaseBackupProvid
 
         var databases = await GetDatabasesForCatalogAsync(ct).ConfigureAwait(false);
         var results = new System.Collections.Concurrent.ConcurrentBag<DbIndex>();
+        _skipped.Restart<DbIndex>();
 
         await Parallel.ForEachAsync(databases, new ParallelOptions
         {
@@ -123,7 +127,8 @@ public sealed class SqlServerProvider : IDatabaseProvider, IDatabaseBackupProvid
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Inaccessible database: skip it and keep going.
+                // Inaccessible database: skip it, say so and keep going.
+                _skipped.Add<DbIndex>(db);
             }
         }).ConfigureAwait(false);
         return results.ToList();
@@ -895,6 +900,7 @@ public sealed class SqlServerProvider : IDatabaseProvider, IDatabaseBackupProvid
 
         var databases = await GetDatabasesForCatalogAsync(ct).ConfigureAwait(false);
         var results = new System.Collections.Concurrent.ConcurrentBag<T>();
+        _skipped.Restart<T>();
 
         await Parallel.ForEachAsync(databases, new ParallelOptions
         {
@@ -910,7 +916,8 @@ public sealed class SqlServerProvider : IDatabaseProvider, IDatabaseBackupProvid
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Inaccessible or unreadable database (permissions, offline, etc.): skip it.
+                // Inaccessible or unreadable database (permissions, offline, etc.): skip it, and say so.
+                _skipped.Add<T>(db);
             }
         }).ConfigureAwait(false);
 

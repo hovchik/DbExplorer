@@ -621,8 +621,8 @@ public sealed class ObjectCopyService(DefinitionService definitions, QueryExecut
         }
 
         var sql = new StringBuilder()
-            .Append("CREATE TABLE ").Append(t.Table(schema, name)).AppendLine(" (")
-            .AppendLine(string.Join(",\n", lines))
+            .Append("CREATE TABLE ").Append(t.Table(schema, name)).Append(" (").Append('\n')
+            .Append(string.Join(",\n", lines)).Append('\n')
             .Append(");")
             .ToString();
 
@@ -755,7 +755,7 @@ public sealed class ObjectCopyService(DefinitionService definitions, QueryExecut
         var result = new List<string>();
         for (var start = 0; start < rows.Count; start += batchSize)
         {
-            var sql = new StringBuilder(before).AppendLine(prefix);
+            var sql = new StringBuilder(before).Append(prefix).Append('\n');
             sql.AppendJoin(",\n", rows.Skip(start).Take(batchSize)
                 .Select(row => "(" + string.Join(", ", row.Select((v, i) => t.Literal(v, targetColumns[i].BaseType))) + ")"));
             sql.Append(";\n").Append(after);
@@ -782,7 +782,7 @@ public sealed class ObjectCopyService(DefinitionService definitions, QueryExecut
                     .ToList();
                 if (set.Count == 0) continue;
                 var where = string.Join(" AND ", keyIndexes.Select(k => $"{t.Quote(columns[k])} = {t.Literal(update.Row[k], targetColumns[k].BaseType)}"));
-                sql.Append("UPDATE ").Append(table).Append(" SET ").AppendJoin(", ", set).Append(" WHERE ").Append(where).AppendLine(";");
+                sql.Append("UPDATE ").Append(table).Append(" SET ").AppendJoin(", ", set).Append(" WHERE ").Append(where).Append(";").Append('\n');
             }
             if (sql.Length == 0) continue;
             var end = Math.Min(start + batch, updates.Count);

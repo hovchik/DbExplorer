@@ -41,7 +41,7 @@ public sealed class DefinitionService
         var q = provider.QuoteIdentifier;
         var sb = new StringBuilder();
 
-        sb.Append("CREATE TABLE ").Append(q(table.Schema)).Append('.').Append(q(table.Name)).AppendLine(" (");
+        sb.Append("CREATE TABLE ").Append(q(table.Schema)).Append('.').Append(q(table.Name)).Append(" (").Append('\n');
 
         // Names and types padded so the columns line up.
         var nameWidth = cols.Select(c => q(c.Name).Length).DefaultIfEmpty(0).Max();
@@ -53,9 +53,9 @@ public sealed class DefinitionService
         var keys = cols.Where(c => c.IsPrimaryKey).Select(c => q(c.Name)).ToList();
         if (keys.Count > 0) lines.Add($"    PRIMARY KEY ({string.Join(", ", keys)})");
 
-        sb.AppendLine(string.Join("," + Environment.NewLine, lines));
-        sb.AppendLine(");");
-        sb.AppendLine();
+        sb.Append(string.Join(",\n", lines)).Append('\n');
+        sb.Append(");").Append('\n');
+        sb.Append('\n');
         sb.Append("-- Generated from catalog metadata; see the Indexes tab for indexes.");
         return sb.ToString();
     }

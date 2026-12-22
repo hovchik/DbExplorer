@@ -149,9 +149,11 @@ public static partial class ClientTools
     /// </summary>
     /// <param name="stdin">Fed to the tool's standard input, then closed (e.g. a script for the mysql client).</param>
     /// <param name="stdinProgress">Bytes of <paramref name="stdin"/> fed so far.</param>
+    /// <param name="stdinHead">May change the first bytes of <paramref name="stdin"/> (up to 80 KB) before they are fed.</param>
     public static async Task<ClientToolResult> RunAsync(
         string exe, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string?>? environment,
-        Action<string> line, Stream? stdin, IProgress<long>? stdinProgress, CancellationToken ct, Stream? stdout = null)
+        Action<string> line, Stream? stdin, IProgress<long>? stdinProgress, CancellationToken ct, Stream? stdout = null,
+        Action<Memory<byte>>? stdinHead = null)
     {
         var info = new ProcessStartInfo(exe)
         {
@@ -208,8 +210,9 @@ public static partial class ClientTools
                 long fed = 0;
                 int read;
                 var input = process.StandardInput.BaseStream;
-                while ((read = await stdin.ReadAsync(buffer, ct)) > 0)
+                while ((read = await stdin.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, ct)) > 0)
                 {
+                    if (fed == 0) stdinHead?.Invoke(buffer.AsMemory(0, read));
                     await input.WriteAsync(buffer.AsMemory(0, read), ct);
                     fed += read;
                     stdinProgress?.Report(fed);

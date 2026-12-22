@@ -12,7 +12,9 @@ public static class ReadOnlyGuard
 {
     private static readonly Regex WriteKeyword = new(
         @"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|MERGE|EXEC|EXECUTE|CALL|GRANT|REVOKE|DENY|INTO|BACKUP|RESTORE|DBCC|KILL|VACUUM|REINDEX|CLUSTER|COPY|LOCK|REFRESH|COMMENT|SECURITY|LABEL|IMPORT|BULK|" +
-        @"UPDATETEXT|WRITETEXT|SHUTDOWN|RECONFIGURE|SETUSER|SP_EXECUTESQL)\b" +
+        @"UPDATETEXT|WRITETEXT|SHUTDOWN|RECONFIGURE|SETUSER|SP_EXECUTESQL|" +
+        // Runs its text on another server, whatever that text does.
+        @"OPENQUERY|OPENROWSET)\b" +
         // Phrases whose words alone are ordinary names: ENABLE / DISABLE TRIGGER, MySQL's RENAME TABLE and SET GLOBAL.
         @"|\b(ENABLE|DISABLE)\s+TRIGGER\b|\bRENAME\s+(TABLE|USER)\b|\bSET\s+([^;]*?,\s*)?(@@)?(GLOBAL|PERSIST|PERSIST_ONLY|PASSWORD)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(2));
@@ -31,10 +33,30 @@ public static class ReadOnlyGuard
     };
 
     /// <summary>
-    /// Whether <paramref name="sql"/> may change anything. Comments and string literals are ignored, so
-    /// <c>WHERE note = 'delete me'</c> still reads; dynamic SQL (EXEC, sp_executesql) always counts as a write.
+    /// Whether <paramref name="sql"/> may change anything. Comments, string literals and quoted names are ignored, so
+    /// <c>WHERE note = 'delete me'</c> still reads; dynamic SQL (EXEC, sp_executesql) and MySQL's executable comments
+    /// (<c>/*! … */</c>) and nested comments always count as a write.
     /// </summary>
-    public static bool MayWrite(string sql) => WriteKeyword.IsMatch(StripCommentsAndStrings(sql)) || StartsUnknownStatement(sql);
+    public static bool MayWrite(string sql)
+    {
+        var tokens = SqlLexer.Tokenize(sql);
+        // MySQL runs /*! … */, and ends a comment at its first */ where the lexer (like the other engines) nests: what
+        // follows the inner comment would run there unseen.
+        if (tokens.Any(t => t.Kind == SqlTokenKind.Comment && t.Text.StartsWith("/*", StringComparison.Ordinal) &&
+                            (t.Text.StartsWith("/*!", StringComparison.Ordinal) || t.Text.StartsWith("/*M!", StringComparison.Ordinal) ||
+                             t.Text.IndexOf("/*", 2, StringComparison.Ordinal) >= 0)))
+            return true;
+        // "# …", $$…$$ and DELIMITER lines are comments or strings in one engine and code in another (SELECT 1 AS # DELETE …
+        // on SQL Server), so their text still counts.
+        var code = string.Concat(tokens.Select(t => t.Kind switch
+        {
+            SqlTokenKind.Comment when t.Text[0] is '-' or '/' => " ",
+            SqlTokenKind.String when t.Text[0] != '$' => " '' ",
+            SqlTokenKind.QuotedIdentifier => " '' ",
+            _ => t.Text
+        }));
+        return WriteKeyword.IsMatch(code) || StartsUnknownStatement(sql);
+    }
 
     /// <summary>Whether a statement starts with a name or a word not in <see cref="ReadingStarts"/>.</summary>
     private static bool StartsUnknownStatement(string sql)
@@ -54,32 +76,4 @@ public static class ReadOnlyGuard
     /// <summary>"Nothing was run: Shop / prod is read-only. …" for the status line or a message box.</summary>
     public static string Refusal(ConnectionProfile profile, string what) =>
         $"{what} was not run: {profile.QualifiedName} is a read-only connection. Turn off \"Read-only\" in the connection's settings to change data or schema.";
-
-    private static string StripCommentsAndStrings(string sql)
-    {
-        var sb = new System.Text.StringBuilder(sql.Length);
-        for (var i = 0; i < sql.Length; i++)
-        {
-            var c = sql[i];
-            if (c == '-' && i + 1 < sql.Length && sql[i + 1] == '-')
-            {
-                while (i < sql.Length && sql[i] != '\n') i++;
-                sb.Append(' ');
-            }
-            else if (c == '/' && i + 1 < sql.Length && sql[i + 1] == '*')
-            {
-                var end = sql.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                i = end < 0 ? sql.Length : end + 1;
-                sb.Append(' ');
-            }
-            else if (c == '\'')
-            {
-                i++;
-                while (i < sql.Length && !(sql[i] == '\'' && (i + 1 >= sql.Length || sql[i + 1] != '\''))) i += sql[i] == '\'' ? 2 : 1;
-                sb.Append(" '' ");
-            }
-            else sb.Append(c);
-        }
-        return sb.ToString();
-    }
 }

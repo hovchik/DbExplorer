@@ -63,6 +63,8 @@ public static class ResultEditing
         }
 
         var stored = new Dictionary<ResultRow, IReadOnlyList<object?>>(ReferenceEqualityComparer.Instance);
+        // A join shows one table row several times: the same edit made in each copy runs once, as the second would no longer match.
+        var updated = new HashSet<string>(StringComparer.Ordinal);
         async Task RunAllAsync(IScriptSession tx, bool inOpenTransaction)
         {
             foreach (var (row, rowStatements) in perRow)
@@ -71,7 +73,11 @@ public static class ResultEditing
                 foreach (var statement in rowStatements)
                 {
                     if (statement.Kind == ResultChangeKind.Insert) values = await InsertAsync(tx, statement, row);
-                    else await RunAsync(tx, statement, inOpenTransaction);
+                    else if (statement.Kind != ResultChangeKind.Update || !updated.Contains(statement.Sql))
+                    {
+                        await RunAsync(tx, statement, inOpenTransaction);
+                        updated.Add(statement.Sql);
+                    }
                 }
                 // In the open transaction the row's statements stay applied even when a later row fails: mark it saved
                 // now, so saving again does not insert it twice or look for a row it already deleted.
@@ -128,7 +134,7 @@ public static class ResultEditing
         var affected = await session.ExecuteAsync(update.Sql, TimeoutSeconds);
         if (affected == 0)
             throw new InvalidOperationException(
-                $"No row of {update.Table.FullName} matched — it was changed or deleted since it was read. " +
+                $"No row of {update.Table.FullName} matched — it was changed or deleted since it was read. Run the query again to see it as it is now. " +
                 (inOpenTransaction ? "The rows before it were saved in the open transaction; Rollback undoes them." : "Nothing was saved.") +
                 $"\n{update.Sql}");
     }

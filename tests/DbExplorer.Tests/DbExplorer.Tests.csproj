@@ -21,7 +21,6 @@
     <ProjectReference Include="..\..\src\DbExplorer.Desktop\DbExplorer.Desktop.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="Api\Samples\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Plans\Samples\*.*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

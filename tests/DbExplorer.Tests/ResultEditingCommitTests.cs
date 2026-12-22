@@ -51,6 +51,19 @@ public class ResultEditingCommitTests
         Assert.True(failing.IsModified);
     }
 
+    [Fact]
+    public async Task The_same_edit_in_two_copies_of_a_joined_row_runs_once()
+    {
+        var tx = new FakeScript();
+        ResultRow[] copies = [new(new object?[] { 2, "b", "b@x" }), new(new object?[] { 2, "b", "b@x" })];
+        foreach (var copy in copies) copy.SetValue(1, "B");
+
+        await ResultEditing.CommitAsync(Session(tx), Customers, copies, tx, Dialogs.Create());
+
+        Assert.Contains("[Name] = N'b'", Assert.Single(tx.Executed)); // a second run would match no row
+        Assert.All(copies, c => Assert.False(c.HasChanges));
+    }
+
     private static (ResultRow Deleted, ResultRow Edited, ResultRow Failing) Rows()
     {
         var deleted = new ResultRow(new object?[] { 1, "a", "a@x" });

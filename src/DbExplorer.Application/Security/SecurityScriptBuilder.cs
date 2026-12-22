@@ -56,11 +56,11 @@ public static class SecurityScriptBuilder
         var secrets = false;
         foreach (var change in ordered)
         {
-            display.Append("-- ").AppendLine(change.Summary);
+            display.Append("-- ").Append(change.Summary).Append('\n');
             foreach (var statement in sqlServer ? SqlServer(change) : Postgres(change, database))
             {
-                display.AppendLine(statement.Display);
-                executable.AppendLine(statement.Executable);
+                display.Append(statement.Display).Append('\n');
+                executable.Append(statement.Executable).Append('\n');
                 statements++;
                 secrets |= !ReferenceEquals(statement.Display, statement.Executable);
             }

@@ -184,6 +184,7 @@ public sealed class MetadataCache(AppPaths paths)
                 }
             }
 
+            IReadOnlyList<string> skipped = ReadMeta(cn, "skipped_databases") is { Length: > 0 } names ? names.Split('\n') : [];
             return new MetadataSnapshot
             {
                 Objects = objects,
@@ -192,7 +193,8 @@ public sealed class MetadataCache(AppPaths paths)
                 ForeignKeys = foreignKeys,
                 Indexes = indexes,
                 RefreshedAt = DateTimeOffset.Parse(refreshed, CultureInfo.InvariantCulture),
-                IsStale = stale
+                IsStale = stale || skipped.Count > 0, // read again: the failure may have been a passing one
+                SkippedDatabases = skipped
             };
         }
         catch (Exception ex) when (ex is SqliteException or FormatException or InvalidCastException or ArgumentException)
@@ -257,7 +259,8 @@ public sealed class MetadataCache(AppPaths paths)
         BulkInsert(cn, tx, "meta", 2, new[]
         {
             ("version", SchemaVersion),
-            ("refreshed_at", s.RefreshedAt.ToString("o", CultureInfo.InvariantCulture))
+            ("refreshed_at", s.RefreshedAt.ToString("o", CultureInfo.InvariantCulture)),
+            ("skipped_databases", string.Join('\n', s.SkippedDatabases))
         }, kv => [kv.Item1, kv.Item2], ct);
 
         tx.Commit();

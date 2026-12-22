@@ -124,6 +124,12 @@ public sealed class BackupTests
         Assert.DoesNotContain("--clean", fresh);
         Assert.DoesNotContain("--no-owner", fresh);
 
+        var viaScript = PostgresBackup.ArchiveToScriptArguments(new RestoreRequest { Path = "s.dump", Database = "shop" }, "t.sql");
+        Assert.Contains("--clean", viaScript);
+        Assert.Contains("--single-transaction", viaScript);
+        Assert.DoesNotContain("--dbname", viaScript); // pg_restore refuses it together with --file
+        Assert.DoesNotContain("--single-transaction", PostgresBackup.ScriptArguments(Pg(), new RestoreRequest { Path = "s.dump", Database = "shop" }, singleTransaction: false));
+
         var script = PostgresBackup.ScriptArguments(Pg(), new RestoreRequest { Path = "s.sql", Database = "shop" });
         Assert.Contains("ON_ERROR_STOP=1", script);
         Assert.Contains("--single-transaction", script);
@@ -179,6 +185,30 @@ public sealed class BackupTests
         Assert.Contains(info.Details, d => d.Contains("creates or switches to its own database"));
 
         Assert.Equal("SQL script", PostgresBackup.ParseScriptHead(["CREATE TABLE t (x int);"]).Kind);
+    }
+
+    [Theory]
+    [InlineData(18, 16, true)]
+    [InlineData(17, 12, true)]
+    [InlineData(18, 17, false)]
+    [InlineData(16, 16, false)]
+    public void Postgres_archives_go_through_a_script_for_servers_without_transaction_timeout(int tool, int server, bool viaScript) =>
+        Assert.Equal(viaScript, PostgresBackup.NeedsScript(new Version(tool, 1), new Version(server, 1)));
+
+    [Fact]
+    public void Transaction_timeout_is_hidden_only_in_the_header_of_a_dump()
+    {
+        static string Hide(string s)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(s);
+            PostgresBackup.HideTransactionTimeout(bytes);
+            return System.Text.Encoding.UTF8.GetString(bytes);
+        }
+
+        Assert.Equal("-- é\nSET idle_in_transaction_session_timeout = 0;\n--T transaction_timeout = 0;\nSET row_security = off;\n",
+            Hide("-- é\nSET idle_in_transaction_session_timeout = 0;\nSET transaction_timeout = 0;\nSET row_security = off;\n"));
+        const string data = "COPY t (x) FROM stdin;\nSET transaction_timeout = 0;\n\\.\n";
+        Assert.Equal(data, Hide(data));
     }
 
     [Fact]

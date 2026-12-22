@@ -25,8 +25,7 @@ public sealed class ConnectionStore(AppPaths paths, ISecretProtector protector)
         catch (JsonException ex)
         {
             // Keep the damaged file: the next save would otherwise overwrite every saved connection with an empty list.
-            var backup = $"{paths.ConnectionsFile}.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}";
-            File.Move(paths.ConnectionsFile, backup, overwrite: true);
+            var backup = AtomicFile.SetAside(paths.ConnectionsFile);
             throw new InvalidDataException($"The saved connections file was damaged and has been moved to {backup}.", ex);
         }
 

@@ -32,7 +32,7 @@ public static partial class QuerySqlBuilder
         if (output.Count == 0) sql.Append(" *");
         else
         {
-            sql.AppendLine();
+            sql.Append('\n');
             sql.Append(string.Join(",\n", output.Select(c => Indent + Expr(c) +
                 (string.IsNullOrWhiteSpace(c.OutputAlias) ? "" : " AS " + Identifier(c.OutputAlias.Trim(), dialect)))));
         }

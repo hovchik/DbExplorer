@@ -676,6 +676,8 @@ public sealed class MySqlProvider : IDatabaseProvider, IDatabaseBackupProvider
         string sql, string? database, DataSearchOptions options, int maxRows = 1000, CancellationToken ct = default)
     {
         await using var scope = await OpenReadOnlyAsync(database, options, ct);
+        // The server stops by itself just past the limit; the cancel below is for a query with a larger LIMIT of its own.
+        await ExecuteNonQueryAsync(scope.Connection, null, $"SET SESSION sql_select_limit = {(long)maxRows + 1};", ct);
         await using var cmd = new MySqlCommand(sql, scope.Connection, scope.Transaction) { CommandTimeout = options.QueryTimeoutSeconds + 5 };
         var reader = await cmd.ExecuteReaderAsync(ct);
         QueryResultSet? result = null;

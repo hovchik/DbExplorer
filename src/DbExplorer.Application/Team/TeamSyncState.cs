@@ -62,9 +62,7 @@ public sealed class TeamSyncStore(AppPaths paths, ISecretProtector protector)
     public void Save(TeamSyncState state)
     {
         Directory.CreateDirectory(paths.Root);
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(state, Json));
-        File.Move(tmp, FilePath, overwrite: true);
+        AtomicFile.WriteAllText(FilePath, JsonSerializer.Serialize(state, Json));
     }
 
     public string? Protect(string? password) =>

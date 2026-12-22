@@ -15,7 +15,8 @@ public enum LeaveReason
 }
 
 /// <summary>What one Query tab holds that only lives on the connection.</summary>
-public sealed record QueryTabWork(string Title, bool OpenTransaction, bool UncommittedEdits, bool Running);
+/// <param name="TextLost">The query text itself goes with the window (a second window, which does not save its tabs).</param>
+public sealed record QueryTabWork(string Title, bool OpenTransaction, bool UncommittedEdits, bool Running, bool TextLost = false);
 
 /// <summary>Everything the app would drop when the connection goes away, gathered from the tabs and windows.</summary>
 public sealed record UnsavedWorkState
@@ -37,7 +38,7 @@ public sealed record UnsavedWorkState
 
 /// <summary>
 /// The list behind "Disconnecting will lose…": one line per thing that is rolled back, discarded or stopped. Query
-/// text is not listed: tabs are saved on quit and stay open across a disconnect. Nor is the ER model, which autosaves.
+/// text is listed only when a second window quits: otherwise tabs are saved on quit and stay open across a disconnect. Nor is the ER model, which autosaves.
 /// </summary>
 public static class UnsavedWork
 {
@@ -49,6 +50,8 @@ public static class UnsavedWork
             if (tab.OpenTransaction) lines.Add($"{tab.Title}: the open transaction is rolled back");
             if (tab.UncommittedEdits) lines.Add($"{tab.Title}: uncommitted edits in the results are discarded");
             if (tab.Running) lines.Add($"{tab.Title}: the running query is stopped");
+            if (tab.TextLost && reason == LeaveReason.Quit)
+                lines.Add($"{tab.Title}: the query text is lost (only the first DB Explorer window keeps its tabs); save it to a file to keep it");
         }
         foreach (var window in state.DataWindows)
             lines.Add($"Data window for {window}: uncommitted edits are discarded");
@@ -68,7 +71,7 @@ public static class UnsavedWork
         {
             LeaveReason.Disconnect => $"Disconnecting from {connection} loses work that is not saved:",
             LeaveReason.Switch => $"Switching away from {connection} loses work that is not saved:",
-            _ => $"Closing DB Explorer loses work on {connection} that is not saved:"
+            _ => $"Closing DB Explorer loses work{(connection.Length > 0 ? " on " + connection : "")} that is not saved:"
         };
         return lead + "\n\n" + string.Join("\n", lines.Select(l => "•  " + l));
     }

@@ -44,7 +44,8 @@ public sealed class MetadataService(MetadataCache cache, SchemaHistoryStore hist
             Modules = modulesTask.Result,
             ForeignKeys = foreignKeysTask.Result,
             Indexes = indexesTask.Result,
-            RefreshedAt = DateTimeOffset.Now
+            RefreshedAt = DateTimeOffset.Now,
+            SkippedDatabases = (provider as IPartialCatalogProvider)?.SkippedDatabases ?? []
         };
 
         // Persist to the local cache in the background: the caller only needs the in-memory

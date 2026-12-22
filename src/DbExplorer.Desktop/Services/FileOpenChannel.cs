@@ -36,6 +36,10 @@ public sealed class FileOpenChannel : IDisposable
     /// <summary>True when this process is the one that receives files (it keeps the mutex until disposed).</summary>
     public bool IsPrimary => _mutex is not null;
 
+    /// <summary>True when another window was the primary one at start. Not the opposite of <see cref="IsPrimary"/>: where
+    /// the mutex does not work, a window is neither.</summary>
+    public bool AnotherIsRunning { get; private set; }
+
     public bool TryBecomePrimary()
     {
         if (_mutex is not null) return true;
@@ -49,6 +53,7 @@ public sealed class FileOpenChannel : IDisposable
             if (!owned)
             {
                 mutex.Dispose();
+                AnotherIsRunning = true;
                 return false;
             }
             _mutex = mutex;

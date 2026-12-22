@@ -141,13 +141,43 @@ public static partial class PostgresBackup
         return args;
     }
 
-    /// <summary>psql runs a plain script from standard input, so progress can be counted in bytes.</summary>
-    public static IReadOnlyList<string> ScriptArguments(ConnectionProfile p, RestoreRequest r)
+    /// <summary>pg_restore writing the archive as a script instead of restoring it; the script holds its own BEGIN and COMMIT.</summary>
+    public static IReadOnlyList<string> ArchiveToScriptArguments(RestoreRequest r, string script)
     {
-        var args = ConnectionArguments(p, r.Database);
-        args.AddRange(["--quiet", "--no-psqlrc", "--set", "ON_ERROR_STOP=1", "--single-transaction", "--file", "-"]);
+        var args = new List<string> { "--verbose", "--single-transaction" };
+        if (!r.CreateDatabase) args.AddRange(["--clean", "--if-exists"]);
+        if (r.SkipOwnership) args.AddRange(["--no-owner", "--no-privileges"]);
+        args.AddRange(["--file", script, r.Path]);
         return args;
     }
+
+    /// <summary>psql runs a plain script from standard input, so progress can be counted in bytes.</summary>
+    public static IReadOnlyList<string> ScriptArguments(ConnectionProfile p, RestoreRequest r, bool singleTransaction = true)
+    {
+        var args = ConnectionArguments(p, r.Database);
+        args.AddRange(["--quiet", "--no-psqlrc", "--set", "ON_ERROR_STOP=1"]);
+        if (singleTransaction) args.Add("--single-transaction");
+        args.AddRange(["--file", "-"]);
+        return args;
+    }
+
+    /// <summary>pg_dump and pg_restore 17+ start with SET transaction_timeout, which a server before 17 rejects.</summary>
+    private const int TransactionTimeoutVersion = 17;
+
+    /// <summary>pg_restore sends that setting itself, and an older one cannot read a newer archive: the archive then goes
+    /// through a script.</summary>
+    public static bool NeedsScript(Version tool, Version server) =>
+        tool.Major >= TransactionTimeoutVersion && server.Major < TransactionTimeoutVersion;
+
+    /// <summary>Turns the setting into a comment of the same length, only where pg_dump writes it: right after the other timeouts.</summary>
+    public static void HideTransactionTimeout(Memory<byte> head)
+    {
+        var m = TransactionTimeoutLine().Match(Encoding.Latin1.GetString(head.Span)); // one character per byte, so positions match
+        if (m.Success) "--"u8.CopyTo(head.Span[m.Groups["set"].Index..]);
+    }
+
+    [GeneratedRegex(@"^SET idle_in_transaction_session_timeout = 0;\r?\n(?<set>SET) transaction_timeout = 0;", RegexOptions.Multiline)]
+    private static partial Regex TransactionTimeoutLine();
 
     /// <summary>A command line to show the user; arguments with spaces are quoted. Never holds the password.</summary>
     public static string CommandLine(string tool, IEnumerable<string> args) =>
@@ -277,21 +307,24 @@ public static partial class PostgresBackup
         };
     }
 
-    public static async Task<string> DescribeRestoreAsync(ConnectionProfile p, RestoreRequest r, string? toolFolder, CancellationToken ct)
+    public static async Task<string> DescribeRestoreAsync(ConnectionProfile p, Version serverVersion, RestoreRequest r, string? toolFolder, CancellationToken ct)
     {
         var sb = new StringBuilder();
         if (r.CreateDatabase) sb.AppendLine($"CREATE DATABASE {PostgresSql.Quote(r.Database)};");
         else if (r.CloseConnections)
             sb.AppendLine($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{r.Database.Replace("'", "''")}' AND pid <> pg_backend_pid();");
         var archive = File.Exists(r.Path) && IsArchive(r.Path);
-        sb.Append(archive ? CommandLine("pg_restore", RestoreArguments(p, r)) : CommandLine("psql", ScriptArguments(p, r)) + " < " + Quoted(r.Path));
-        await Task.CompletedTask;
+        if (archive && (await FindAsync(toolFolder, ct)).Dump is { } dump && NeedsScript(dump.Version, serverVersion))
+            sb.AppendLine(CommandLine("pg_restore", ArchiveToScriptArguments(r, "<temporary file>")))
+                .Append(CommandLine("psql", ScriptArguments(p, r, singleTransaction: false)) + " < <temporary file>");
+        else
+            sb.Append(archive ? CommandLine("pg_restore", RestoreArguments(p, r)) : CommandLine("psql", ScriptArguments(p, r)) + " < " + Quoted(r.Path));
         return sb.ToString();
     }
 
     private static string Quoted(string path) => path.Any(char.IsWhiteSpace) ? "\"" + path + "\"" : path;
 
-    public static async Task RestoreAsync(ConnectionProfile p, RestoreRequest r, string? toolFolder,
+    public static async Task RestoreAsync(ConnectionProfile p, Version serverVersion, RestoreRequest r, string? toolFolder,
         IProgress<BackupProgress> progress, CancellationToken ct)
     {
         if (!File.Exists(r.Path)) throw new BackupException("The file does not exist: " + r.Path);
@@ -301,8 +334,27 @@ public static partial class PostgresBackup
         if (dump is null || ClientTools.ExecutableIn(dump.Folder, toolName) is not { } exe)
             throw new BackupException($"{toolName} was not found on this computer. Install the PostgreSQL client tools, or pick the folder that has them.");
 
+        // Written before the database is touched, so an archive that cannot be read changes nothing.
+        // shortcut: needs room for the uncompressed script in the temp folder; pipe pg_restore into psql if that hurts.
+        var viaScript = archive && NeedsScript(dump.Version, serverVersion);
+        using var script = viaScript ? ClientTools.WritePrivateFile("") : null;
+        if (script is not null)
+        {
+            var psql = ClientTools.ExecutableIn(dump.Folder, "psql") ??
+                       throw new BackupException("psql was not found next to pg_restore. Install the PostgreSQL client tools, or pick the folder that has them.");
+            progress.Report(new BackupProgress(
+                $"pg_restore {dump.VersionText} cannot restore into a PostgreSQL {serverVersion.Major} server directly, so psql runs the archive as a script."));
+            var args = ArchiveToScriptArguments(r, script.Path);
+            progress.Report(new BackupProgress(CommandLine("pg_restore", args)));
+            var written = await ClientTools.RunAsync(exe, args, ToolEnvironment(p), line => progress.Report(new BackupProgress(line)), null, null, ct);
+            if (written.ExitCode != 0)
+                throw new BackupException("pg_restore could not read the archive: " + LastError(written), written.Output);
+            (exe, toolName) = (psql, "psql");
+        }
+        var scriptPath = script?.Path ?? r.Path;
+
         var entries = 0;
-        if (archive)
+        if (archive && !viaScript)
         {
             var info = await InspectAsync(r.Path, dump.Folder, ct);
             entries = info.EntryCount;
@@ -332,7 +384,7 @@ public static partial class PostgresBackup
         try
         {
             ClientToolResult result;
-            if (archive)
+            if (archive && !viaScript)
             {
                 var args = RestoreArguments(p, r);
                 progress.Report(new BackupProgress(CommandLine("pg_restore", args)));
@@ -348,9 +400,9 @@ public static partial class PostgresBackup
             }
             else
             {
-                var args = ScriptArguments(p, r);
-                progress.Report(new BackupProgress(CommandLine("psql", args) + " < " + Quoted(r.Path)));
-                await using var file = File.OpenRead(r.Path);
+                var args = ScriptArguments(p, r, singleTransaction: !viaScript);
+                progress.Report(new BackupProgress(CommandLine("psql", args) + " < " + Quoted(scriptPath)));
+                await using var file = File.OpenRead(scriptPath);
                 var total = Math.Max(1, file.Length);
                 long lastPercent = -1;
                 var fed = new ImmediateProgress<long>(bytes =>
@@ -360,7 +412,8 @@ public static partial class PostgresBackup
                     lastPercent = percent;
                     progress.Report(new BackupProgress($"Sent {percent}% of the script", Math.Min(99, percent)));
                 });
-                result = await ClientTools.RunAsync(exe, args, ToolEnvironment(p), line => progress.Report(new BackupProgress(line)), file, fed, ct);
+                result = await ClientTools.RunAsync(exe, args, ToolEnvironment(p), line => progress.Report(new BackupProgress(line)), file, fed, ct,
+                    stdinHead: serverVersion.Major < TransactionTimeoutVersion ? HideTransactionTimeout : null);
             }
 
             if (result.ExitCode != 0)

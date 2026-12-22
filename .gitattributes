@@ -3,6 +3,9 @@
 ###############################################################################
 * text=auto
 
+# LF on every machine: raw string literals take the line ending of the source file, so SQL and tests must not depend on it.
+*.cs text eol=lf
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

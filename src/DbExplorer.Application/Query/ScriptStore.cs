@@ -53,7 +53,7 @@ public sealed class QueryTabState
 
 /// <summary>
 /// Persists saved scripts and run history to disk, similar to <c>ConnectionStore</c>. Reads and writes go one at a
-/// time (two tabs can finish a run together), and a damaged file reads as empty rather than failing every time.
+/// time (two tabs can finish a run together), and a damaged file is set aside and reads as empty rather than failing every time.
 /// </summary>
 public sealed class ScriptStore(AppPaths paths)
 {
@@ -130,6 +130,7 @@ public sealed class ScriptStore(AppPaths paths)
         }
         catch (JsonException)
         {
+            AtomicFile.SetAside(file); // the next save would otherwise replace everything in it
             return [];
         }
     }

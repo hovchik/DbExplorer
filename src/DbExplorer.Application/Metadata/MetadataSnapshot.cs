@@ -21,6 +21,9 @@ public sealed class MetadataSnapshot
     /// from the server in the background.</summary>
     public bool IsStale { get; init; }
 
+    /// <summary>Databases the catalog read could not (fully) read: what is missing here may still exist on the server.</summary>
+    public IReadOnlyList<string> SkippedDatabases { get; init; } = [];
+
     /// <summary>Names of the databases the snapshot has objects from (several when connected to a whole server).</summary>
     public IReadOnlyList<string> Databases => Objects.Select(o => o.Database).Where(d => !string.IsNullOrEmpty(d))
         .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
@@ -41,7 +44,8 @@ public sealed class MetadataSnapshot
             ForeignKeys = ForeignKeys.Where(f => In(f.Database)).ToList(),
             Indexes = Indexes.Where(i => In(i.Database)).ToList(),
             RefreshedAt = RefreshedAt,
-            IsStale = IsStale
+            IsStale = IsStale,
+            SkippedDatabases = SkippedDatabases.Where(In).ToList()
         };
     }
 
@@ -54,7 +58,8 @@ public sealed class MetadataSnapshot
         ForeignKeys = ForeignKeys.Where(f => !f.IsVirtual).Concat(virtualKeys.Select(f => f with { IsVirtual = true })).ToList(),
         Indexes = Indexes,
         RefreshedAt = RefreshedAt,
-        IsStale = IsStale
+        IsStale = IsStale,
+        SkippedDatabases = SkippedDatabases
     };
 
     public IEnumerable<DbColumn> ColumnsOf(string database, string schema, string table)
